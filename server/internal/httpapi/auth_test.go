@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"glorypos/server/internal/auth"
+	"glorypos/server/internal/master"
 	"glorypos/server/internal/testdb"
 	"glorypos/shared/api"
 )
@@ -83,7 +84,7 @@ func newAuthEnv(t *testing.T) *authEnv {
 	logs := &syncBuffer{}
 	log := slog.New(NewLogHandler(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	svc := auth.NewService(db.Pool, auth.NewTokens("secret-tes-httpapi-minimal-32-byte", clock.Now), log, clock.Now)
-	srv := httptest.NewServer(NewRouter(Deps{Log: log, DB: db.Pool, Auth: svc}))
+	srv := httptest.NewServer(NewRouter(Deps{Log: log, DB: db.Pool, Auth: svc, Master: master.NewService(db.Pool)}))
 	t.Cleanup(srv.Close)
 
 	e := &authEnv{t: t, db: db, srv: srv, clock: clock, outlet: uuid.Must(uuid.NewV7()), ids: map[string]uuid.UUID{}, logs: logs}

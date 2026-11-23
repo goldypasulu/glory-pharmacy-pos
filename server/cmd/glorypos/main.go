@@ -22,6 +22,7 @@ import (
 	"glorypos/server/internal/auth"
 	"glorypos/server/internal/config"
 	"glorypos/server/internal/httpapi"
+	"glorypos/server/internal/master"
 	"glorypos/server/internal/store"
 )
 
@@ -129,9 +130,10 @@ func runServer(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpapi.NewRouter(httpapi.Deps{
-			Log:  log,
-			DB:   pool,
-			Auth: auth.NewService(pool, auth.NewTokens(cfg.JWTSecret, nil), log, nil),
+			Log:    log,
+			DB:     pool,
+			Auth:   auth.NewService(pool, auth.NewTokens(cfg.JWTSecret, nil), log, nil),
+			Master: master.NewService(pool),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,

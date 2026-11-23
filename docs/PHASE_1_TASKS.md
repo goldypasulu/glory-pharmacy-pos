@@ -112,11 +112,18 @@ Cara pakai:
 pelanggaran unique index aktif = 409 `conflict` dengan `details[0].field`. Perubahan harga ditulis ke `audit_logs`.
 
 **Kriteria**
-- [ ] Tes CRUD tiap resource termasuk soft delete lalu membuat ulang kode yang sama (harus berhasil).
-- [ ] Tes `stale_write` dan `conflict`.
-- [ ] Tes `PUT /items/{id}/prices` dengan harga global + override outlet + harga bertingkat (`min_qty`).
-- [ ] Tes `PUT /settings/{key}` untuk `outlet_id = null` dua kali menghasilkan satu baris (upsert `NULLS NOT DISTINCT`).
-- [ ] Tes `GET /items?q=` menemukan barang dari barcode dan dari zat aktif.
+- [x] Tes CRUD tiap resource termasuk soft delete lalu membuat ulang kode yang sama (harus berhasil).
+- [x] Tes `stale_write` dan `conflict`.
+- [x] Tes `PUT /items/{id}/prices` dengan harga global + override outlet + harga bertingkat (`min_qty`).
+- [x] Tes `PUT /settings/{key}` untuk `outlet_id = null` dua kali menghasilkan satu baris (upsert `NULLS NOT DISTINCT`).
+- [x] Tes `GET /items?q=` menemukan barang dari barcode dan dari zat aktif.
+- [x] Tes: semua PUT/PATCH/DELETE dan semua peran (baca: semua; tulis: O,A,P; outlet: O; pengaturan global: O,A).
+- [x] Uji manual pada DB hasil `migrate-legacy`: 1857 barang dikirim balik apa adanya lewat `PUT units` dan `PUT prices`
+      (dan 1 racikan lewat `PUT components`) = 200, tanpa baris yang berubah dan tanpa audit palsu.
+
+Catatan hasil: `GET /items?include=stock` dikerjakan di Task 1.5 (butuh `v_stock_balance`). 8 barang hasil migrasi iAbu
+punya harga di satuan yang tidak terdaftar di barang itu (mis. NATUR E WHITE 32: harga di PCS, satuan hanya PAK);
+API membiarkan baris lama itu agar barangnya tetap bisa diedit, tetapi baris baru wajib memakai satuan yang sah.
 
 ---
 

@@ -107,18 +107,18 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | PATCH | `/users/{id}` | O,A | 1.2 | `{updated_at, full_name?, role?, is_active?, outlet_ids?}`; perubahan peran dicatat di audit log |
 | PUT | `/users/{id}/password` | O,A (atau diri sendiri) | 1.2 | `{password, current_password}` -> `204`; `current_password` wajib untuk diri sendiri; dari O,A = password sementara (wajib ganti); audit log |
 | PUT | `/users/{id}/pin` | O,A,S (atau diri sendiri) | 1.2 | `{pin}` 6 digit -> `204`; supervisor hanya untuk kasir dan apoteker |
-| GET/POST/PATCH | `/outlets` | O | 1.3 | |
-| GET | `/settings?outlet_id=` | semua | 1.3 | gabungan global + override outlet |
-| PUT | `/settings/{key}` | O,A | 1.3 | `{outlet_id \| null, value}` |
+| GET/POST/PATCH | `/outlets`, `/outlets/{id}` | O | 1.3 | tanpa DELETE: nonaktifkan lewat `is_active`; kode outlet tidak bisa diubah |
+| GET | `/settings?outlet_id=` | semua | 1.3 | `{data:[{outlet_id, key, value, updated_at}]}`; gabungan global + override outlet (`outlet_id` null = nilai global) |
+| PUT | `/settings/{key}` | O,A | 1.3 | `{outlet_id \| null, value}` -> upsert, satu baris per (outlet, key); audit log |
 | GET/POST/PATCH/DELETE | `/units`, `/item-groups`, `/item-categories`, `/brands`, `/expense-categories` | baca semua; tulis O,A,P | 1.3 | data referensi; DELETE = soft delete |
 | GET/POST/PATCH/DELETE | `/partners?type=` | baca semua; tulis O,A,P | 1.3 | supplier, customer, doctor, sales |
-| GET | `/items?q=&group_id=&category_id=&is_active=` | semua | 1.3 | `q` cocok ke `code`, `name`, `generic_name`, barcode |
+| GET | `/items?q=&group_id=&category_id=&is_active=` | semua | 1.3 | `q` cocok ke `code`, `name`, `generic_name`, barcode; `?include=stock` menyusul di Task 1.5 |
 | GET | `/items/{id}` | semua | 1.3 | termasuk `units`, `prices`, `components` |
-| GET | `/items/by-barcode/{barcode}` | semua | 1.3 | |
-| POST/PATCH/DELETE | `/items`, `/items/{id}` | O,A,P | 1.3 | perubahan harga dicatat di audit log |
-| PUT | `/items/{id}/units` | O,A,P | 1.3 | ganti seluruh daftar satuan (yang hilang di-soft-delete) |
-| PUT | `/items/{id}/prices` | O,A,P | 1.3 | ganti seluruh daftar harga |
-| PUT | `/items/{id}/components` | O,A,P | 1.3 | komposisi racikan |
+| GET | `/items/by-barcode/{barcode}` | semua | 1.3 | respons sama dengan `GET /items/{id}`; 404 bila tidak ada |
+| POST/PATCH/DELETE | `/items`, `/items/{id}` | O,A,P | 1.3 | POST membuat satuan dasar otomatis; `kind` dan `base_unit_id` tidak bisa diubah; DELETE ditolak bila masih ada stok |
+| PUT | `/items/{id}/units` | O,A,P | 1.3 | `{units:[{unit_id, conversion, is_base, barcode}]}` ganti seluruh daftar (yang hilang di-soft-delete); respons = item lengkap |
+| PUT | `/items/{id}/prices` | O,A,P | 1.3 | `{prices:[{unit_id, outlet_id, price_level, min_qty, price}]}` ganti seluruh daftar; perubahan dicatat di audit log (`price_change`) |
+| PUT | `/items/{id}/components` | O,A,P | 1.3 | `{components:[{component_id, qty_base}]}` komposisi racikan (hanya `kind=compound`) |
 | GET/POST | `/purchases` | O,A,P | 1.6 | POST = faktur PBF; batch + ED wajib per baris |
 | GET | `/purchases/{id}` | O,A,P,S | 1.6 | |
 | POST | `/purchases/{id}/void` | O,A | 1.6 | ditolak bila batch-nya sudah terpakai |
@@ -201,3 +201,28 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
 - `user` = `id, username, full_name, role, must_reset_password, is_active, legacy_ref, created_at, updated_at,
   deleted_at` + `has_pin: bool` + `outlet_ids: [uuid]`. Tidak pernah memuat `password_hash` atau `pin_hash`.
 - `device` (stasiun kasir) = kolom `devices` tanpa `token_hash`.
+
+## 7. Aturan data master (Task 1.3)
+
+- **Tipe nilai:** uang selalu string 2 desimal, qty dan konversi 3 desimal, biaya 4 desimal. Angka JSON (`1000`) ditolak
+  (`400 validation_failed`), begitu juga presisi berlebih (`"10.005"` untuk uang): server tidak membulatkan diam-diam.
+- **Daftar:** urut `name` lalu `id`, paging keyset (`next_cursor` buram), `limit` 1-200 (default 50). `q` = mencari
+  teks sebagian tanpa peka huruf besar; `%` dan `_` dicari harfiah. `include_deleted=true` hanya untuk owner/admin (403).
+  `/outlets` mengembalikan semua outlet tanpa paging.
+- **PATCH:** wajib `updated_at` dari data yang diedit (`409 stale_write` bila usang). Field yang tidak dikirim tidak
+  berubah; untuk kolom yang boleh kosong, `null` berarti kosongkan.
+- **POST:** `id` opsional (UUIDv7 dibuat server bila kosong). `id` yang sudah ada = `409 conflict` (`details[0].field = "id"`).
+  Pelanggaran unik = `409 conflict` dengan `details[0].field` (`code`, `name`, `barcode`, ...); data rujukan yang tidak
+  ada (grup, satuan, outlet, ...) = `400 validation_failed` dengan field-nya dan `issue = not_found`.
+- **DELETE** = soft delete; nama atau kode yang sama boleh dipakai lagi sesudahnya. Ditolak `422 business_rule`:
+  `in_use` (data referensi masih dipakai barang aktif; partner masih jadi supplier utama), `default_walkin`
+  (pelanggan UMUM), `item_has_stock`, `item_is_component`. Menghapus barang ikut menghapus satuan, harga, dan
+  komposisinya (barcode-nya bebas dipakai lagi).
+- **Satuan barang:** tepat satu satuan dasar (`is_base`, `unit_id = base_unit_id`, `conversion = 1`); barcode unik antar
+  barang. Satuan yang masih punya harga tidak bisa dibuang (`422 unit_has_prices`): ubah harga dulu.
+- **Harga:** kunci = (`unit_id`, `outlet_id`, `price_level`, `min_qty`); `outlet_id` null = semua outlet; `price_level`
+  disimpan huruf kecil. Pemilihan harga saat menjual (override outlet, bertingkat) adalah urusan Task 1.5.
+- **Racikan:** bahan harus barang `kind=stock`; racikan tidak bersarang; `qty_base` = jumlah satuan dasar bahan per 1
+  satuan dasar racikan.
+- **Pengaturan:** `outlet_id` hanya untuk outlet milik pemanggil (owner: semua); selain itu `403 outlet_forbidden`.
+  Nilai global hanya O,A.

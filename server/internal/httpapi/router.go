@@ -12,6 +12,7 @@ import (
 
 	"glorypos/server/internal/apperr"
 	"glorypos/server/internal/auth"
+	"glorypos/server/internal/master"
 	"glorypos/shared/api"
 )
 
@@ -24,8 +25,9 @@ type Pinger interface {
 type Deps struct {
 	Log            *slog.Logger
 	DB             Pinger
-	Auth           *auth.Service // nil = hanya endpoint health (tes middleware)
-	RequestTimeout time.Duration // 0 = 30 detik
+	Auth           *auth.Service   // nil = hanya endpoint health (tes middleware)
+	Master         *master.Service // nil = tanpa rute data master; butuh Auth untuk token
+	RequestTimeout time.Duration   // 0 = 30 detik
 }
 
 // NewRouter membangun router chi lengkap dengan middleware standar.
@@ -51,6 +53,9 @@ func NewRouter(d Deps) *chi.Mux {
 		health(r)
 		if d.Auth != nil {
 			mountAuth(r, d.Auth)
+			if d.Master != nil {
+				mountMaster(r, d.Master, d.Auth.Tokens())
+			}
 		}
 	})
 	return r

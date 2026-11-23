@@ -58,6 +58,8 @@ Jangan menambah atau mengganti dependensi di luar daftar ini tanpa bertanya dulu
    (`"12500.00"`, `"1.000"`). Uang dibulatkan 2 desimal half-up per baris; `unit_cost` 4 desimal; qty 3 desimal.
 2. **Waktu:** DB `timestamptz`, Go `time.Time` dalam UTC, JSON RFC 3339 dengan offset. "Tanggal bisnis"
    (hari ini, bulan laporan, YYMM nomor nota) dihitung dengan `outlets.timezone`, bukan zona waktu server.
+   Database zona IANA ditanam di binary (`time/tzdata`) karena PC apotek Windows tidak punya.
+   Di JSON, uang/qty/biaya memakai `api.Money`/`api.Qty`/`api.Cost` (string skala tetap, menolak angka JSON dan presisi berlebih).
 3. **ID** dibuat oleh pembuat data (halaman web atau server) dengan UUIDv7. Server tidak mengganti id dari klien;
    POST ulang dengan id yang sama tidak menggandakan data.
 4. **Kuantitas stok selalu satuan dasar** (`qty_base`). Baris transaksi menyimpan `qty`, `unit_id`,
