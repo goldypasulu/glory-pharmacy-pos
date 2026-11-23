@@ -10,7 +10,6 @@ const (
 	CodeTokenExpired     = "token_expired"
 	CodeForbidden        = "forbidden"
 	CodeOutletForbidden  = "outlet_forbidden"
-	CodeDeviceInactive   = "device_inactive"
 	CodeNotFound         = "not_found"
 	CodeConflict         = "conflict"
 	CodeStaleWrite       = "stale_write"

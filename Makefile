@@ -8,7 +8,7 @@ PG_EXEC     := $(COMPOSE_DEV) exec -T -u postgres db
 TEMPLATE_DB := glorypos_template
 
 GO_PKGS  := ./shared/... ./server/...
-GO_DIRS  := shared server cashier
+GO_DIRS  := shared server
 
 TEST_DATABASE_URL ?= postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable
 export TEST_DATABASE_URL

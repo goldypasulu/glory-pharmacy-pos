@@ -1,7 +1,20 @@
 # Fase 1 - Server inti
 
-Tujuan Fase 1: API Go yang bisa menerima penjualan dari kasir (online/offline), menghitung stok dan HPP FIFO dengan
-benar, mengirim data master ke kasir, dan berjalan di VPS. Dashboard (Fase 3) dan aplikasi kasir (Fase 2) belum.
+Tujuan Fase 1: API Go yang menerima penjualan, menghitung stok dan HPP FIFO dengan benar, berjalan di PC apotek
+(primary), dan tersalin otomatis ke VPS (replica baca-saja untuk owner). Halaman kasir (Fase 2) dan dashboard (Fase 3)
+belum.
+
+Arsitektur (keputusan 2026-11-21, menggantikan rencana kasir Wails + sync dua arah):
+
+```
+PC AIO apotek (Windows, satu-satunya komputer)        VPS
+glorypos.exe (service) + PostgreSQL 16  --replikasi-->  PostgreSQL 16 (subscriber) + glorypos mode replica
+kasir & admin lewat browser ke localhost  (Tailscale)   dashboard owner baca-saja, backup harian
+```
+
+- Semua tulis terjadi di PC apotek. Internet putus tidak menghentikan penjualan; replikasi menyusul sendiri.
+- Sinkronisasi = logical replication bawaan PostgreSQL (hanya perubahan yang dikirim), bukan kode sync buatan sendiri.
+- Akses developer ke PC apotek lewat Tailscale (remote dan update).
 
 Cara pakai:
 - Kerjakan **satu task per sesi**, berurutan. Task boleh dimulai bila task di kolom "Butuh" sudah selesai.
@@ -13,15 +26,14 @@ Cara pakai:
 | Task | Judul | Butuh |
 | --- | --- | --- |
 | 1.1 | Kerangka server, tooling, harness DB tes | - |
-| 1.2 | Auth, user, perangkat, CLI | 1.1 |
+| 1.2 | Auth, user, CLI | 1.1 |
 | 1.3 | API data master | 1.2 |
 | 1.4 | Engine FIFO dan defisit (`shared/inventory`) | 1.1 |
 | 1.5 | Posting penjualan, retur, void, baca stok | 1.3, 1.4 |
 | 1.6 | Pembelian dan pelunasan defisit | 1.5 |
-| 1.7 | Sync push | 1.5, 1.6 |
-| 1.8 | Sync pull | 1.2 |
-| 1.9 | Stok opname | 1.6 |
-| 1.10 | Deploy VPS + uji asap dengan data Glory | 1.7, 1.8, 1.9 |
+| 1.7 | Stok opname | 1.6 |
+| 1.8 | Replikasi ke VPS + mode replica | 1.2 |
+| 1.9 | Instalasi PC apotek + VPS, backup, uji asap dengan data Glory | 1.7, 1.8 |
 
 ---
 
@@ -65,7 +77,7 @@ Cara pakai:
 
 ---
 
-## Task 1.2 - Auth, user, perangkat, CLI
+## Task 1.2 - Auth, user, CLI
 
 **Lingkup**
 - Migrasi `00002_auth_refresh_tokens.sql`: `auth_refresh_tokens(id, user_id, token_hash, expires_at, revoked_at,
@@ -73,21 +85,21 @@ Cara pakai:
 - Login bcrypt, access token JWT 15 menit (`sub`, `role`, `outlet_ids`), refresh token acak 32 byte (disimpan SHA-256),
   rotasi tiap refresh, deteksi pemakaian ulang (token lama dipakai lagi -> cabut semua token user itu).
 - `must_reset_password = true`: login berhasil tapi token hanya boleh dipakai untuk `/auth/me` dan ganti password sendiri.
-- Middleware: `RequireUser`, `RequireRole(...)`, `RequireDevice` (token perangkat 32 byte, disimpan SHA-256 di
-  `devices.token_hash`; perangkat nonaktif = 403 `device_inactive`).
-- Endpoint bagian Auth, Users, Devices di kontrak.
+- Middleware: `RequireUser`, `RequireRole(...)`.
+- Config: di `GLORYPOS_ENV=prod`, `GLORYPOS_JWT_SECRET` minimal 32 byte (gagal start bila kurang).
+- Endpoint bagian Auth dan Users di kontrak.
 - CLI: `glorypos user:set-password --username <u>` (baca password dari prompt tanpa echo atau `--password-stdin`,
   set `must_reset_password=false`), `glorypos user:create --username --full-name --role --outlet <code>`,
-  `glorypos device:create --outlet <code> --code <K1> --name <...>` (cetak token sekali).
-- Audit log: set/reset password, rotasi token perangkat, perubahan peran.
+  `glorypos device:create --outlet <code> --code <K1> --name <...>` (stasiun kasir untuk nomor nota; tanpa token).
+- Audit log: set/reset password, perubahan peran.
 
 **Kriteria**
 - [ ] Tes: login benar, password salah, user tidak ada (pesan dan status sama: 401 `unauthenticated`), user nonaktif 403.
 - [ ] Tes: `must_reset_password` membatasi akses sesuai aturan di atas.
 - [ ] Tes: refresh berotasi; refresh token lama dipakai ulang mencabut semua sesi user.
 - [ ] Tes tabel peran x endpoint (O/A/S/P/C) untuk semua endpoint task ini.
-- [ ] Tes: token perangkat valid, salah, dicabut, dan dirotasi.
-- [ ] Tes: serialisasi JSON user dan device tidak pernah memuat `password_hash`, `pin_hash`, `token_hash`.
+- [ ] Tes: JWT secret pendek di `prod` ditolak saat start.
+- [ ] Tes: serialisasi JSON user tidak pernah memuat `password_hash` atau `pin_hash`.
 - [ ] Uji manual pada DB hasil `migrate-legacy`: `user:set-password --username admin` lalu login berhasil.
 
 ---
@@ -105,13 +117,12 @@ pelanggaran unique index aktif = 409 `conflict` dengan `details[0].field`. Perub
 - [ ] Tes `PUT /items/{id}/prices` dengan harga global + override outlet + harga bertingkat (`min_qty`).
 - [ ] Tes `PUT /settings/{key}` untuk `outlet_id = null` dua kali menghasilkan satu baris (upsert `NULLS NOT DISTINCT`).
 - [ ] Tes `GET /items?q=` menemukan barang dari barcode dan dari zat aktif.
-- [ ] Setiap tulis master menaikkan `sync_txid` (dicek lewat query).
 
 ---
 
 ## Task 1.4 - Engine FIFO dan defisit (`shared/inventory`)
 
-Kode murni tanpa DB. Server (1.5, 1.6, 1.9) dan kasir (Fase 2) memakai paket yang sama.
+Kode murni tanpa DB, dipakai server di 1.5, 1.6, dan 1.7.
 Juga buat `shared/money` (pembulatan) dan `shared/numbering` (format dan parse nomor nota).
 
 **Fungsi minimal**
@@ -140,17 +151,23 @@ Juga buat `shared/money` (pembulatan) dan `shared/numbering` (format dan parse n
 ## Task 1.5 - Posting penjualan, retur, void, baca stok
 
 **Lingkup**
-- Migrasi `00003_doc_sequences.sql`: `doc_sequences(outlet_id, prefix, period, last_value)` untuk nomor dokumen yang
-  dibuat server (penjualan web memakai kode perangkat `W`, mis. `UTM-W-2611-00007`).
-- Service `sales.Post`: validasi (kontrak bagian 5, aturan disimpan di `shared` agar kasir bisa memakainya), ekspansi
-  racikan, kunci batch `FOR UPDATE` urut `item_id`, alokasi dengan `shared/inventory`, tulis `sales`, `sale_lines`,
-  `sale_payments`, `stock_movements`, update `stock_batches`, isi `cogs`, `cogs_provisional`, `cogs_total`, `payment_status`.
+- Migrasi `00003_doc_sequences.sql`: `doc_sequences(outlet_id, prefix, period, last_value)`. Semua nomor dokumen
+  dibuat server saat posting, dalam transaksi yang sama: penjualan dari stasiun kasir memakai `devices.code`
+  (mis. `UTM-K1-2611-00042`), dokumen tanpa stasiun memakai `W`. `number` dari klien diabaikan.
+- Service `sales.Post`: validasi (kontrak bagian 5), ekspansi racikan, kunci batch `FOR UPDATE` urut `item_id`,
+  alokasi dengan `shared/inventory`, tulis `sales`, `sale_lines`, `sale_payments`, `stock_movements`, update
+  `stock_batches`, isi `cogs`, `cogs_provisional`, `cogs_total`, `payment_status`.
+- Idempotensi: `id` dari klien; POST ulang dengan id dan isi sama mengembalikan nota yang sudah ada (klik ganda atau
+  jaringan putus di tengah tidak menggandakan nota).
 - Retur (`type = return`) dan `sales.Void` (status `void`, mutasi balik ke batch asal, defisit di-soft-delete, audit log
   berisi alasan dan pelaku).
 - Endpoint Sales dan Stock di kontrak.
 
 **Kriteria (tes integrasi PostgreSQL)**
 - [ ] HPP nota normal sama dengan hitungan manual dari fixture.
+- [ ] POST ulang id yang sama: satu nota, stok terpotong sekali; id sama isi berbeda = 409 `conflict`.
+- [ ] Nomor nota berurutan per stasiun per bulan (zona `outlets.timezone`), tanpa lompat atau ganda saat 20 posting
+      bersamaan.
 - [ ] 50 kali dua goroutine menjual unit terakhir barang yang sama bersamaan: tidak ada batch minus, tepat satu defisit
       per putaran, tidak ada deadlock.
 - [ ] Dua nota berisi barang A,B dan B,A diposting bersamaan berulang kali tanpa deadlock.
@@ -183,44 +200,9 @@ Endpoint Purchases di kontrak.
 
 ---
 
-## Task 1.7 - Sync push
+## Task 1.7 - Stok opname
 
-**Lingkup:** `POST /sync/push` sesuai kontrak bagian 5. Entity `sale`, `cash_shift`, `expense`, `purchase`,
-`opname_line` memakai service yang sama dengan endpoint web. Satu transaksi per record, pelacakan dependensi dalam batch,
-catat `sync_batches`, perbarui `devices.last_seen_at` dan `app_version`. Tipe payload di `shared/syncapi`.
-
-**Kriteria**
-- [ ] Batch yang sama dikirim dua kali: hasil kedua semua `duplicate`, stok dan HPP tidak berubah.
-- [ ] Id sale sama dengan isi berbeda = `rejected` `conflict`.
-- [ ] Shift gagal dibuka -> sale yang memakai shift itu `rejected` `dependency_failed`, `retryable: true`.
-- [ ] `outlet_id` berbeda dari outlet perangkat = `outlet_forbidden`; kasir bukan anggota outlet = ditolak.
-- [ ] Penjualan saat stok habis tetap `applied` dengan `server.has_deficit: true`.
-- [ ] Lebih dari 200 record atau 2 MB = 413.
-- [ ] 200 sale dalam satu batch selesai di bawah 5 detik pada mesin dev (catat angkanya).
-
----
-
-## Task 1.8 - Sync pull
-
-**Lingkup:** `POST /sync/pull` sesuai kontrak bagian 6: `UNION ALL` 15 tabel pull (users lewat `v_sync_users`),
-filter outlet perangkat, keyset `(sync_txid, rev)`, batas atas `wm`. Simpan `devices.last_pull_txid` saat `done`.
-
-**Kriteria**
-- [ ] Pull pertama (`cursor "0"`) pada DB hasil migrasi legacy mengembalikan jumlah baris per tabel yang sama dengan
-      `count(*)` tabel itu (dengan filter outlet).
-- [ ] Uji race dua transaksi: T1 menulis lebih dulu tapi commit belakangan, T2 commit duluan; pull di antaranya lalu
-      pull berikutnya tidak melewatkan baris T1.
-- [ ] Baris diubah di antara halaman 1 dan 2: tidak hilang (muncul di putaran berikutnya), halaman tidak dobel.
-- [ ] Baris soft delete terkirim `deleted: true`.
-- [ ] Tidak ada `password_hash`, `token_hash`, atau baris `devices` di respons mana pun (cek seluruh JSON).
-- [ ] `stock_batches` dan `users` outlet lain tidak ikut.
-- [ ] `limit` di luar 1-2000 = 400.
-
----
-
-## Task 1.9 - Stok opname
-
-**Lingkup:** endpoint Opname di kontrak dan entity push `opname_line`. Saat baris dihitung, simpan `system_qty`
+**Lingkup:** endpoint Opname di kontrak. Saat baris dihitung, simpan `system_qty`
 (stok saat `counted_at`). Finalisasi: selisih = `physical_qty - system_qty`; plus -> batch baru `opname_in`
 (`unit_cost = last_cost`, `expiry_date` dari baris) lalu `SettleDeficits`; minus -> `AllocateOut` tipe `opname_out`
 (kalau baris menyebut `batch_id`, potong batch itu). Opname final tidak bisa diubah. Audit log.
@@ -234,28 +216,68 @@ filter outlet perangkat, keyset `(sync_txid, rev)`, batas atas `wm`. Simpan `dev
 
 ---
 
-## Task 1.10 - Deploy VPS + uji asap
+## Task 1.8 - Replikasi ke VPS + mode replica
 
 **Lingkup**
-- `deploy/Dockerfile` multi-stage (`GOWORK=off`, binary statis), `deploy/docker-compose.yml`: `db` (PostgreSQL 16,
-  limit 768 MB, `shared_buffers=256MB`, `work_mem=8MB`, `TZ=Asia/Jakarta`, `-c timezone=Asia/Jakarta`), `app`
-  (512 MB), `caddy` (128 MB, HTTPS otomatis), service sekali jalan `migrate` (`db/apply-migrations.sh`).
-- `deploy/backup.sh`: `pg_dump -Fc` harian, simpan 30 hari, contoh cron. `deploy/README.md`: langkah deploy dari nol,
-  update, restore.
-- Uji asap di mesin dev dengan compose produksi: migrasi data Glory -> set password admin -> buat perangkat -> pull ->
-  push satu penjualan -> cek `v_profit_monthly` dan `v_stock_balance`.
+- Logical replication PostgreSQL: PC apotek = publisher (`CREATE PUBLICATION glorypos_pub FOR ALL TABLES`),
+  VPS = subscriber. Script di `deploy/replication/`: siapkan publisher (`wal_level=logical`,
+  `max_slot_wal_keep_size` agar WAL tidak menumpuk tanpa batas bila VPS lama mati, user replikasi, `pg_hba` hanya
+  dari IP Tailscale VPS), siapkan subscriber, dan cek status.
+- Mode server `GLORYPOS_MODE=primary|replica` (default `primary`). Di `replica`, semua permintaan selain `GET`/`HEAD`
+  ditolak 403 `forbidden` (`details[0].issue = read_only_replica`), kecuali `/auth/login`, `/auth/refresh`,
+  `/auth/logout` (token sesi VPS ditulis lokal di VPS; id UUIDv7 tidak bentrok dengan baris dari PC apotek).
+- `GET /replication/status` (O,A; hanya mode replica): waktu data terakhir diterima dan jeda, dari
+  `pg_stat_subscription`. Dashboard memakainya untuk menampilkan "data per jam ...".
+- Aturan migrasi skema dengan replikasi (tulis di `deploy/README.md`): terapkan ke VPS dulu, lalu PC apotek; bila ada
+  tabel baru, `ALTER SUBSCRIPTION ... REFRESH PUBLICATION`. `db/apply-migrations.sh` tidak berubah.
+- `deploy/docker-compose.dev.yml`: `wal_level=logical` agar replikasi bisa dites di mesin dev dan CI.
 
 **Kriteria**
-- [ ] `docker compose config` valid; ketiga container sehat; `docker stats` menunjukkan limit memori terpasang.
-- [ ] Restore dari file backup ke database kosong berhasil dan `validate.sql` tetap 23/23.
-- [ ] Seluruh langkah uji asap berhasil dan dicatat di `deploy/README.md`.
+- [ ] Tes script (dua database di PostgreSQL dev): data hasil migrasi legacy di primary tersalin penuh ke replica
+      (jumlah baris per tabel sama), lalu penjualan baru di primary muncul di replica.
+- [ ] Tes script: replica dimatikan, primary tetap menerima transaksi, replica dinyalakan lagi lalu menyusul tanpa
+      langkah manual.
+- [ ] Tes script: migrasi menambah kolom dan tabel baru dengan urutan replica dulu, primary kemudian; replikasi tetap
+      jalan dan tabel baru ikut tersalin.
+- [ ] Tes: semua tabel `public` punya primary key (syarat replikasi UPDATE/DELETE).
+- [ ] Tes: di mode replica, tulis ditolak `read_only_replica`, baca dan login berhasil.
+- [ ] Tes: `/replication/status` menunjukkan jeda yang masuk akal saat replikasi jalan dan saat terhenti.
 
 ---
 
-## Catatan Fase 2 (kasir Wails), dibaca saat mulai Fase 2
+## Task 1.9 - Instalasi PC apotek + VPS, backup, uji asap
 
-- `cashier/go.mod` sudah ada. Jalankan `wails init -n cashier -t vue-ts` di folder sementara, pindahkan isinya ke
-  `cashier/` **kecuali** `go.mod`, lalu tambahkan `github.com/wailsapp/wails/v2` dan `modernc.org/sqlite` ke `cashier/go.mod`.
-  Pastikan `wails build` dari dalam `cashier/` dan `GOWORK=off go build ./...` sama-sama berhasil.
-- SQLite dibuka dengan driver `sqlite` (modernc) dan PRAGMA dari CLAUDE.md; pool tulis `SetMaxOpenConns(1)`.
-- Tipe sync dan engine FIFO diambil dari `glorypos/shared`, bukan disalin.
+**Lingkup**
+- **PC apotek (Windows 11):**
+  - PostgreSQL 16 lewat installer resmi, **port 5433**: iAbu memakai PostgreSQL 8.4 di port 5432 dan tetap jalan
+    sampai hari peralihan.
+  - `glorypos.exe` (`GOOS=windows`) sebagai Windows service yang menyala saat boot. Pilih mekanismenya di task ini:
+    `golang.org/x/sys/windows/svc` (dependensi baru, tanya dulu) atau pembungkus seperti WinSW.
+  - Shortcut Chrome `--app=http://localhost:8080`. Tailscale + OpenSSH Server untuk akses developer.
+  - `deploy/windows/update.ps1`: hentikan service, ganti exe, terapkan migrasi (VPS dulu), nyalakan lagi.
+  - Checklist: cek RAM (minimal 8 GB) dan SSD, matikan sleep, atur active hours Windows Update, UPS.
+- **VPS:** `deploy/Dockerfile` multi-stage (`GOWORK=off`, binary statis), `deploy/docker-compose.yml`: `db`
+  (PostgreSQL 16 subscriber, limit 768 MB, `TZ=Asia/Jakarta`), `app` (mode replica, 512 MB), `caddy` (HTTPS otomatis,
+  subdomain sendiri agar VPS bisa dipakai program lain). Tailscale di host.
+- `deploy/backup.sh` di VPS: `pg_dump -Fc` harian dari replica, simpan 30 hari. Backup off-site tanpa memakai
+  internet apotek.
+- `deploy/README.md`: instalasi dari nol (PC dan VPS), update, restore, hari peralihan dari iAbu
+  (`reimport-legacy` terakhir, lalu iAbu berhenti dipakai).
+
+**Kriteria**
+- [ ] `docker compose config` valid; ketiga container sehat; limit memori terpasang.
+- [ ] Restore backup ke database kosong berhasil dan `validate.sql` tetap 23/23.
+- [ ] Uji asap di mesin dev (primary + replica): migrasi data Glory -> set password admin -> posting satu penjualan di
+      primary -> muncul di replica -> `v_profit_monthly` dan `v_stock_balance` sama di kedua sisi. Dicatat di
+      `deploy/README.md`.
+- [ ] Uji di Windows (PC apotek atau VM): service menyala setelah restart, `update.ps1` berhasil, server tetap
+      melayani saat internet dicabut.
+
+---
+
+## Catatan Fase 2 (halaman kasir), dibaca saat mulai Fase 2
+
+- Kasir = halaman web Vue di `web/` (rute kasir), disajikan `glorypos.exe` di PC apotek. Tidak ada aplikasi desktop
+  terpisah, tidak ada SQLite, tidak ada engine FIFO kedua.
+- Butuh endpoint shift kasir (`cash_shifts` buka/tutup) dan login cepat dengan PIN; rancang di awal Fase 2.
+- Pemindai barcode bekerja sebagai keyboard; cari barang lewat `GET /items/by-barcode/{barcode}`.

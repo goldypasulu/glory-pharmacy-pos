@@ -29,7 +29,6 @@ var statusByCode = map[string]int{
 	api.CodeTokenExpired:     http.StatusUnauthorized,
 	api.CodeForbidden:        http.StatusForbidden,
 	api.CodeOutletForbidden:  http.StatusForbidden,
-	api.CodeDeviceInactive:   http.StatusForbidden,
 	api.CodeNotFound:         http.StatusNotFound,
 	api.CodeConflict:         http.StatusConflict,
 	api.CodeStaleWrite:       http.StatusConflict,

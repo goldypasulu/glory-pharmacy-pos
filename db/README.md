@@ -2,7 +2,7 @@
 
 | File | Isi |
 | --- | --- |
-| `schema.sql` | Skema PostgreSQL 16: 32 tabel + 8 view laporan, multi-outlet, siap sync offline (watermark xid8) |
+| `schema.sql` | Skema PostgreSQL 16: 32 tabel + 8 view laporan, multi-outlet (kolom sync xid8 sisa rancangan lama, tidak dipakai) |
 | `migrate.sh` + `migrate.sql` | **Migrasi pertama** ke database kosong: restore -> skema -> data -> validasi |
 | `reimport.sh` + `reimport.sql` | **Impor ulang** backup iAbu terbaru ke database Glory POS yang sudah jalan (masa uji) |
 | `validate.sql` | 23 cek angka legacy vs baru + ringkasan laba, ED, kualitas data |
@@ -118,13 +118,9 @@ Diuji pada data asli (backup dipotong per 31 Okt lalu diimpor ulang dengan backu
 
 ## Catatan untuk backend (Fase 1)
 
-- **Pull sync**: cursor kasir = `sync_watermark()` (xid8), bukan `max(rev)`. Halaman pertama mengambil
-  `wm := sync_watermark()` dan mengirimnya ke kasir sebagai batas atas tetap; tiap halaman memakai
-  `WHERE sync_txid >= $cursor AND sync_txid < $wm AND (sync_txid, rev) > ($last_txid, $last_rev)
-  ORDER BY sync_txid, rev`. Setelah halaman terakhir, cursor kasir := `wm`.
-- **Tabel pull** (15): outlets, users (lewat `v_sync_users`, tanpa `password_hash`), user_outlets, settings,
-  item_groups, item_categories, brands, units, partners, items, item_units, item_prices, item_components,
-  expense_categories, stock_batches (filter `outlet_id`). `devices` bukan tabel pull.
+- **Sync**: tidak ada sync buatan sendiri. PC apotek = primary, VPS = salinan lewat logical replication
+  (lihat CLAUDE.md "Aturan replikasi"). Kolom `sync_txid`/`rev`, `sync_watermark()`, `v_sync_users`, dan
+  `sync_batches` di baseline adalah sisa rancangan kasir offline lama dan tidak dipakai.
 - **Retur atas penjualan defisit**: kurangi `qty_base` mutasi defisitnya (soft delete bila lunas),
   jangan menambah `sale_return` tanpa batch.
 - **Stok minus**: batch tidak boleh minus (`CHECK qty_remaining >= 0`). Kekurangan dicatat sebagai

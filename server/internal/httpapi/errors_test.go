@@ -208,7 +208,7 @@ func TestDecodeJSON(t *testing.T) {
 func TestEveryContractCodeHasStatus(t *testing.T) {
 	codes := []string{
 		api.CodeBadRequest, api.CodeValidationFailed, api.CodeUnauthenticated, api.CodeTokenExpired,
-		api.CodeForbidden, api.CodeOutletForbidden, api.CodeDeviceInactive, api.CodeNotFound,
+		api.CodeForbidden, api.CodeOutletForbidden, api.CodeNotFound,
 		api.CodeConflict, api.CodeStaleWrite, api.CodeDuplicateNumber, api.CodePayloadTooLarge,
 		api.CodeBusinessRule, api.CodeRateLimited, api.CodeInternal, api.CodeUnavailable,
 	}

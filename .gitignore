@@ -14,9 +14,7 @@
 /server/internal/webui/dist/
 /web/node_modules/
 /web/dist/
-/cashier/build/bin/
-/cashier/frontend/node_modules/
-/cashier/frontend/dist/
+/glorypos.exe
 /bin/
 coverage.out
 *.test
