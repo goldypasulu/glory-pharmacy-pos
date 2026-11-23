@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"glorypos/server/internal/apperr"
+	"glorypos/server/internal/auth"
 	"glorypos/shared/api"
 )
 
@@ -23,6 +24,7 @@ type Pinger interface {
 type Deps struct {
 	Log            *slog.Logger
 	DB             Pinger
+	Auth           *auth.Service // nil = hanya endpoint health (tes middleware)
 	RequestTimeout time.Duration // 0 = 30 detik
 }
 
@@ -47,6 +49,9 @@ func NewRouter(d Deps) *chi.Mux {
 	health(r)
 	r.Route("/api/v1", func(r chi.Router) {
 		health(r)
+		if d.Auth != nil {
+			mountAuth(r, d.Auth)
+		}
 	})
 	return r
 }

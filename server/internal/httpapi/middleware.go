@@ -33,6 +33,7 @@ func RequestID(ctx context.Context) string {
 type requestState struct {
 	log       *slog.Logger
 	errorCode string // kode error kontrak yang dikirim, untuk log akses
+	userID    string // user terautentikasi, untuk log akses
 }
 
 func stateFrom(ctx context.Context) *requestState {
@@ -116,6 +117,9 @@ func requestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 			}
 			if st.errorCode != "" {
 				attrs = append(attrs, slog.String("error_code", st.errorCode))
+			}
+			if st.userID != "" {
+				attrs = append(attrs, slog.String("user_id", st.userID))
 			}
 			log.LogAttrs(r.Context(), level, "http", attrs...)
 		})

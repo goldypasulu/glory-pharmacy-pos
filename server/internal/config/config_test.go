@@ -26,7 +26,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadValues(t *testing.T) {
 	cfg, err := Load(envMap(map[string]string{
 		"GLORYPOS_DATABASE_URL": "postgres://x",
-		"GLORYPOS_JWT_SECRET":   "rahasia",
+		"GLORYPOS_JWT_SECRET":   strings.Repeat("k", MinJWTSecretLen),
 		"GLORYPOS_HTTP_ADDR":    "127.0.0.1:9000",
 		"GLORYPOS_ENV":          "PROD",
 		"GLORYPOS_LOG_LEVEL":    "debug",
@@ -51,5 +51,35 @@ func TestLoadErrors(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error tidak menyebut %s: %v", want, err)
 		}
+	}
+}
+
+func TestJWTSecretLengthInProd(t *testing.T) {
+	short := strings.Repeat("k", MinJWTSecretLen-1)
+	env := map[string]string{"GLORYPOS_DATABASE_URL": "postgres://x", "GLORYPOS_JWT_SECRET": short}
+
+	// dev: secret pendek boleh (mesin developer).
+	if _, err := Load(envMap(env)); err != nil {
+		t.Fatalf("dev dengan secret pendek harus lolos: %v", err)
+	}
+	// prod: ditolak dengan pesan yang menyebut cara membuat secret.
+	env["GLORYPOS_ENV"] = "prod"
+	_, err := Load(envMap(env))
+	if err == nil || !strings.Contains(err.Error(), "minimal 32 byte") {
+		t.Fatalf("prod dengan secret %d byte harus ditolak, err = %v", len(short), err)
+	}
+	env["GLORYPOS_JWT_SECRET"] = short + "k"
+	if _, err := Load(envMap(env)); err != nil {
+		t.Fatalf("prod dengan secret 32 byte harus lolos: %v", err)
+	}
+}
+
+func TestDatabaseURL(t *testing.T) {
+	if _, err := DatabaseURL(envMap(nil)); err == nil {
+		t.Fatal("URL kosong harus gagal")
+	}
+	u, err := DatabaseURL(envMap(map[string]string{"GLORYPOS_DATABASE_URL": " postgres://x "}))
+	if err != nil || u != "postgres://x" {
+		t.Fatalf("DatabaseURL = %q, %v", u, err)
 	}
 }

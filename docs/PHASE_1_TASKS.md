@@ -94,13 +94,13 @@ Cara pakai:
 - Audit log: set/reset password, perubahan peran.
 
 **Kriteria**
-- [ ] Tes: login benar, password salah, user tidak ada (pesan dan status sama: 401 `unauthenticated`), user nonaktif 403.
-- [ ] Tes: `must_reset_password` membatasi akses sesuai aturan di atas.
-- [ ] Tes: refresh berotasi; refresh token lama dipakai ulang mencabut semua sesi user.
-- [ ] Tes tabel peran x endpoint (O/A/S/P/C) untuk semua endpoint task ini.
-- [ ] Tes: JWT secret pendek di `prod` ditolak saat start.
-- [ ] Tes: serialisasi JSON user tidak pernah memuat `password_hash` atau `pin_hash`.
-- [ ] Uji manual pada DB hasil `migrate-legacy`: `user:set-password --username admin` lalu login berhasil.
+- [x] Tes: login benar, password salah, user tidak ada (pesan dan status sama: 401 `unauthenticated`), user nonaktif 403.
+- [x] Tes: `must_reset_password` membatasi akses sesuai aturan di atas.
+- [x] Tes: refresh berotasi; refresh token lama dipakai ulang mencabut semua sesi user.
+- [x] Tes tabel peran x endpoint (O/A/S/P/C) untuk semua endpoint task ini.
+- [x] Tes: JWT secret pendek di `prod` ditolak saat start.
+- [x] Tes: serialisasi JSON user tidak pernah memuat `password_hash` atau `pin_hash`.
+- [x] Uji manual pada DB hasil `migrate-legacy`: `user:set-password --username admin` lalu login berhasil.
 
 ---
 

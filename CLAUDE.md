@@ -45,7 +45,7 @@ Jangan menambah atau mengganti dependensi di luar daftar ini tanpa bertanya dulu
 | Query | `sqlc` (engine postgresql, `sql_package: pgx/v5`), query di `server/internal/store/queries/*.sql` |
 | Desimal | `github.com/shopspring/decimal` + `github.com/jackc/pgx-shopspring-decimal` (override sqlc `numeric`) |
 | UUID | `github.com/google/uuid`, selalu `uuid.NewV7()` untuk id baru |
-| Password/PIN | `golang.org/x/crypto/bcrypt` (cost 12) |
+| Password/PIN | `golang.org/x/crypto/bcrypt` (cost 12); prompt CLI tanpa echo `golang.org/x/term` |
 | Token | `github.com/golang-jwt/jwt/v5` (access token); refresh token = string acak, disimpan sebagai hash |
 | Log | `log/slog` (JSON di produksi) |
 | Excel / PDF | `github.com/xuri/excelize/v2` (pakai `StreamWriter` untuk laporan besar), `github.com/johnfercher/maroto/v2` |

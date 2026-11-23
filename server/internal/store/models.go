@@ -525,6 +525,17 @@ type AuditLog struct {
 	After      []byte        `json:"after"`
 }
 
+type AuthRefreshToken struct {
+	ID         uuid.UUID     `json:"id"`
+	UserID     uuid.UUID     `json:"user_id"`
+	TokenHash  string        `json:"token_hash"`
+	ExpiresAt  time.Time     `json:"expires_at"`
+	RevokedAt  *time.Time    `json:"revoked_at"`
+	ReplacedBy uuid.NullUUID `json:"replaced_by"`
+	CreatedAt  time.Time     `json:"created_at"`
+	UserAgent  pgtype.Text   `json:"user_agent"`
+}
+
 type Brand struct {
 	ID          uuid.UUID     `json:"id"`
 	Name        string        `json:"name"`

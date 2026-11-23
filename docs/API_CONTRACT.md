@@ -39,6 +39,31 @@ VPS (baca-saja; selain `GET`/`HEAD` ditolak 403 `forbidden` dengan `details[0].i
 Semua klien (halaman kasir dan dashboard) memakai `Authorization: Bearer <access_token>` dari `POST /auth/login`
 (JWT 15 menit, diperbarui lewat `/auth/refresh`). `cashier_id` penjualan = user dari token, bukan dari body.
 
+**Login dan refresh** mengembalikan:
+
+```json
+{
+  "access_token": "<jwt>", "access_expires_at": "2026-11-21T01:15:00Z",
+  "refresh_token": "<acak base64url>", "refresh_expires_at": "2026-12-21T01:00:00Z",
+  "user": { "...objek user (bagian 6)..." }
+}
+```
+
+- Login gagal karena username tidak ada, password salah, atau user belum punya password = `401 unauthenticated` dengan
+  pesan yang sama. User nonaktif dengan password benar = `403 forbidden` (`details[0].issue = user_inactive`).
+- Refresh token berumur 30 hari dan **dirotasi**: setiap refresh menerbitkan pasangan baru dan mencabut yang lama.
+  Token lama yang dipakai lagi dianggap bocor: semua sesi user itu dicabut (`401`). Klien wajib menjalankan refresh
+  satu per satu (jangan dua tab refresh bersamaan dengan token yang sama). Peran, outlet, dan status aktif dibaca
+  ulang dari database saat refresh.
+- Access token kedaluwarsa = `401 token_expired` (cukup refresh); token rusak = `401 unauthenticated` (login ulang).
+- `must_reset_password = true`: token hanya diterima di `GET /auth/me`, `POST /auth/logout`, dan
+  `PUT /users/{id-sendiri}/password`; endpoint lain = `403 forbidden` (`details[0].issue = password_reset_required`).
+  Setelah ganti password, panggil `/auth/refresh` untuk token tanpa batasan.
+- Perlindungan akun: admin tidak bisa membuat, mengubah, atau mengganti password/PIN akun owner, dan tidak bisa
+  memberi peran owner. Tidak ada yang bisa mengubah peran atau menonaktifkan akunnya sendiri
+  (`422`, `details[0].issue = self_lockout`). Menonaktifkan user atau mereset passwordnya mencabut semua sesinya.
+- Password 8-72 byte; PIN tepat 6 digit.
+
 ## 3. Format error
 
 ```json
@@ -76,12 +101,12 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | GET | `/healthz`, `/readyz` | publik | 1.1 | hidup / DB siap |
 | POST | `/auth/login` | publik | 1.2 | `{username, password}` -> token + user |
 | POST | `/auth/refresh` | publik | 1.2 | `{refresh_token}` -> token baru (refresh token dirotasi) |
-| POST | `/auth/logout` | semua | 1.2 | cabut refresh token |
+| POST | `/auth/logout` | semua | 1.2 | `{refresh_token}` -> `204`; cabut refresh token milik sendiri |
 | GET | `/auth/me` | semua | 1.2 | user + daftar outlet |
-| GET/POST | `/users` | O,A | 1.2 | |
-| PATCH | `/users/{id}` | O,A | 1.2 | nama, peran, aktif, outlet |
-| PUT | `/users/{id}/password` | O,A (atau diri sendiri) | 1.2 | `{password}`; audit log |
-| PUT | `/users/{id}/pin` | O,A,S (atau diri sendiri) | 1.2 | `{pin}` 6 digit |
+| GET/POST | `/users` | O,A | 1.2 | GET `?q=&include_deleted=`; POST `{id?, username, full_name, role, outlet_ids, password?}` -> `201`; password awal wajib diganti saat login |
+| PATCH | `/users/{id}` | O,A | 1.2 | `{updated_at, full_name?, role?, is_active?, outlet_ids?}`; perubahan peran dicatat di audit log |
+| PUT | `/users/{id}/password` | O,A (atau diri sendiri) | 1.2 | `{password, current_password}` -> `204`; `current_password` wajib untuk diri sendiri; dari O,A = password sementara (wajib ganti); audit log |
+| PUT | `/users/{id}/pin` | O,A,S (atau diri sendiri) | 1.2 | `{pin}` 6 digit -> `204`; supervisor hanya untuk kasir dan apoteker |
 | GET/POST/PATCH | `/outlets` | O | 1.3 | |
 | GET | `/settings?outlet_id=` | semua | 1.3 | gabungan global + override outlet |
 | PUT | `/settings/{key}` | O,A | 1.3 | `{outlet_id \| null, value}` |
@@ -173,5 +198,6 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
 - `sale` = kolom `sales` + `lines: [sale_lines]` + `payments: [sale_payments]`.
 - `purchase` = kolom `purchases` + `lines: [purchase_lines]`.
 - `opname` = kolom `stock_opnames` + `lines: [stock_opname_lines]`.
-- `user` = kolom `users` tanpa `password_hash` dan `pin_hash` + `outlet_ids: [uuid]`.
+- `user` = `id, username, full_name, role, must_reset_password, is_active, legacy_ref, created_at, updated_at,
+  deleted_at` + `has_pin: bool` + `outlet_ids: [uuid]`. Tidak pernah memuat `password_hash` atau `pin_hash`.
 - `device` (stasiun kasir) = kolom `devices` tanpa `token_hash`.

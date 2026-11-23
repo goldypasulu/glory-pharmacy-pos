@@ -25,6 +25,18 @@ type Config struct {
 	LogLevel    slog.Level // GLORYPOS_LOG_LEVEL: debug | info | warn | error, default info
 }
 
+// MinJWTSecretLen adalah panjang minimal GLORYPOS_JWT_SECRET di prod (HS256 = kunci 256 bit).
+const MinJWTSecretLen = 32
+
+// DatabaseURL membaca GLORYPOS_DATABASE_URL saja, untuk perintah CLI yang tidak butuh JWT.
+func DatabaseURL(getenv func(string) string) (string, error) {
+	u := strings.TrimSpace(getenv("GLORYPOS_DATABASE_URL"))
+	if u == "" {
+		return "", errors.New("konfigurasi: GLORYPOS_DATABASE_URL wajib diisi")
+	}
+	return u, nil
+}
+
 // Load membaca konfigurasi lewat getenv (os.Getenv di produksi, map di tes).
 // Semua masalah dikumpulkan jadi satu error agar operator langsung melihat semuanya.
 func Load(getenv func(string) string) (Config, error) {
@@ -52,6 +64,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Env != EnvDev && cfg.Env != EnvProd {
 		errs = append(errs, fmt.Errorf("GLORYPOS_ENV harus dev atau prod, bukan %q", cfg.Env))
+	}
+	if cfg.Env == EnvProd && cfg.JWTSecret != "" && len(cfg.JWTSecret) < MinJWTSecretLen {
+		errs = append(errs, fmt.Errorf("GLORYPOS_JWT_SECRET minimal %d byte di prod (buat dengan: openssl rand -base64 48)", MinJWTSecretLen))
 	}
 
 	level := strings.ToLower(get("GLORYPOS_LOG_LEVEL"))

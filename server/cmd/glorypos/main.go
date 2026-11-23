@@ -1,6 +1,9 @@
 // Command glorypos adalah server Glory POS: API HTTP dan perintah admin.
 //
-//	glorypos serve      menjalankan API HTTP
+//	glorypos serve                 menjalankan API HTTP
+//	glorypos user:set-password     set password user (login pertama setelah migrasi iAbu)
+//	glorypos user:create           membuat user
+//	glorypos device:create         membuat stasiun kasir (kode di nomor nota)
 package main
 
 import (
@@ -16,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"glorypos/server/internal/auth"
 	"glorypos/server/internal/config"
 	"glorypos/server/internal/httpapi"
 	"glorypos/server/internal/store"
@@ -24,21 +28,31 @@ import (
 const usage = `Pemakaian: glorypos <perintah> [opsi]
 
 Perintah:
-  serve    menjalankan API HTTP
+  serve                menjalankan API HTTP
+  user:set-password    --username <u> [--password-stdin]
+  user:create          --username <u> --full-name <nama> --role <peran> [--outlet <KODE,...>]
+  device:create        --outlet <KODE> --code <K1> --name <nama>
 
 Konfigurasi lewat environment:
   GLORYPOS_DATABASE_URL  (wajib) mis. postgres://user:pass@host:5432/glory_pos
-  GLORYPOS_JWT_SECRET    (wajib)
+  GLORYPOS_JWT_SECRET    (wajib untuk serve; di prod minimal 32 byte)
   GLORYPOS_HTTP_ADDR     default :8080
   GLORYPOS_ENV           dev | prod (default dev; prod = log JSON)
   GLORYPOS_LOG_LEVEL     debug | info | warn | error (default info)
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(run(os.Args[1:], stdio{in: os.Stdin, out: os.Stdout, err: os.Stderr}))
 }
 
-func run(args []string, stderr io.Writer) int {
+// stdio dipisah agar perintah bisa dites tanpa terminal sungguhan.
+type stdio struct {
+	in       io.Reader
+	out, err io.Writer
+}
+
+func run(args []string, std stdio) int {
+	stderr := std.err
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -46,6 +60,12 @@ func run(args []string, stderr io.Writer) int {
 	switch args[0] {
 	case "serve":
 		return serve(args[1:], stderr)
+	case "user:set-password":
+		return userSetPassword(args[1:], std)
+	case "user:create":
+		return userCreate(args[1:], std)
+	case "device:create":
+		return deviceCreate(args[1:], std)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stderr, usage)
 		return 0
@@ -107,8 +127,12 @@ func runServer(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 
 	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(httpapi.Deps{Log: log, DB: pool}),
+		Addr: cfg.HTTPAddr,
+		Handler: httpapi.NewRouter(httpapi.Deps{
+			Log:  log,
+			DB:   pool,
+			Auth: auth.NewService(pool, auth.NewTokens(cfg.JWTSecret, nil), log, nil),
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      60 * time.Second,
