@@ -143,15 +143,15 @@ Juga buat `shared/money` (pembulatan) dan `shared/numbering` (format dan parse n
 - `LineCOGS(allocs, deficit, provisionalCost) (cogs decimal.Decimal, provisional bool)`.
 
 **Kriteria (tes tabel, ditulis sebelum implementasi)**
-- [ ] Penjualan dalam satu batch, lintas tiga batch, tepat menghabiskan batch.
-- [ ] Defisit sebagian dan defisit penuh; HPP sementara memakai `provisionalCost`, bukan 0.
-- [ ] Urutan stabil bila `ReceivedAt` sama (berdasarkan `ID`).
-- [ ] Qty 0 atau negatif = error; batch dengan `Remaining` negatif di input = error.
-- [ ] `SettleDeficits` melunasi beberapa defisit dari nota berbeda, berurutan, dengan sisa batch benar.
-- [ ] `PlanReturn` untuk baris defisit penuh, campuran, dan tanpa defisit.
-- [ ] Racikan dengan dua bahan, salah satunya defisit.
-- [ ] Fuzz `FuzzAllocateOut`: jumlah alokasi + defisit = qty, tidak ada batch minus, total HPP = jumlah alokasi x cost.
-- [ ] `numbering`: format `UTM-K1-2611-00042`, parse kembali, tolak format salah.
+- [x] Penjualan dalam satu batch, lintas tiga batch, tepat menghabiskan batch.
+- [x] Defisit sebagian dan defisit penuh; HPP sementara memakai `provisionalCost`, bukan 0.
+- [x] Urutan stabil bila `ReceivedAt` sama (berdasarkan `ID`).
+- [x] Qty 0 atau negatif = error; batch dengan `Remaining` negatif di input = error.
+- [x] `SettleDeficits` melunasi beberapa defisit dari nota berbeda, berurutan, dengan sisa batch benar.
+- [x] `PlanReturn` untuk baris defisit penuh, campuran, dan tanpa defisit.
+- [x] Racikan dengan dua bahan, salah satunya defisit.
+- [x] Fuzz `FuzzAllocateOut`: jumlah alokasi + defisit = qty, tidak ada batch minus, total HPP = jumlah alokasi x cost.
+- [x] `numbering`: format `UTM-K1-2611-00042`, parse kembali, tolak format salah.
 
 ---
 
