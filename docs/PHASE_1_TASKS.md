@@ -168,23 +168,38 @@ Juga buat `shared/money` (pembulatan) dan `shared/numbering` (format dan parse n
   jaringan putus di tengah tidak menggandakan nota).
 - Retur (`type = return`) dan `sales.Void` (status `void`, mutasi balik ke batch asal, defisit di-soft-delete, audit log
   berisi alasan dan pelaku).
-- Endpoint Sales dan Stock di kontrak.
+- Endpoint Sales dan Stock di kontrak, termasuk `GET /items?include=stock`.
+- Keputusan lingkup: racikan tidak bisa diretur (koreksi lewat void); dokumen retur tidak bisa di-void; nota yang sudah
+  punya retur atau pembayaran piutang tidak bisa di-void; retur tidak mengurangi piutang; harga jual tidak dicocokkan
+  dengan daftar harga. Aturan lengkap di `docs/API_CONTRACT.md` bagian 8.
+- Protokol penguncian stok ada di paket `server/internal/stock` (dipakai ulang Task 1.6 dan 1.7).
 
 **Kriteria (tes integrasi PostgreSQL)**
-- [ ] HPP nota normal sama dengan hitungan manual dari fixture.
-- [ ] POST ulang id yang sama: satu nota, stok terpotong sekali; id sama isi berbeda = 409 `conflict`.
-- [ ] Nomor nota berurutan per stasiun per bulan (zona `outlets.timezone`), tanpa lompat atau ganda saat 20 posting
+- [x] HPP nota normal sama dengan hitungan manual dari fixture.
+- [x] POST ulang id yang sama: satu nota, stok terpotong sekali; id sama isi berbeda = 409 `conflict`.
+- [x] Nomor nota berurutan per stasiun per bulan (zona `outlets.timezone`), tanpa lompat atau ganda saat 20 posting
       bersamaan.
-- [ ] 50 kali dua goroutine menjual unit terakhir barang yang sama bersamaan: tidak ada batch minus, tepat satu defisit
+- [x] 50 kali dua goroutine menjual unit terakhir barang yang sama bersamaan: tidak ada batch minus, tepat satu defisit
       per putaran, tidak ada deadlock.
-- [ ] Dua nota berisi barang A,B dan B,A diposting bersamaan berulang kali tanpa deadlock.
-- [ ] Void mengembalikan `qty_remaining` persis seperti sebelum penjualan; void kedua = 422 `sale_already_void`.
-- [ ] Retur sebagian, retur melebihi sisa (ditolak), retur atas baris defisit (defisit berkurang, tidak ada `sale_return`
+- [x] Dua nota berisi barang A,B dan B,A diposting bersamaan berulang kali tanpa deadlock.
+- [x] Void mengembalikan `qty_remaining` persis seperti sebelum penjualan; void kedua = 422 `sale_already_void`.
+- [x] Retur sebagian, retur melebihi sisa (ditolak), retur atas baris defisit (defisit berkurang, tidak ada `sale_return`
       tanpa batch).
-- [ ] Racikan memotong stok bahan dan HPP = jumlah HPP bahan.
-- [ ] Setelah setiap skenario: `stock_batches.qty_remaining` = jumlah `stock_movements` per batch, dan `v_stock_balance`
+- [x] Racikan memotong stok bahan dan HPP = jumlah HPP bahan.
+- [x] Setelah setiap skenario: `stock_batches.qty_remaining` = jumlah `stock_movements` per batch, dan `v_stock_balance`
       konsisten (query invarian dijadikan helper tes).
-- [ ] Validasi: total tidak cocok, pembayaran tidak cocok, resep wajib untuk psikotropika/narkotika/OOT.
+- [x] Validasi: total tidak cocok, pembayaran tidak cocok, resep wajib untuk psikotropika/narkotika/OOT.
+- [x] Tes: tabel peran x endpoint (`TestSalesStockRoleMatrix`) untuk semua endpoint nota dan stok; stok kosong tampil, kartu
+      stok punya saldo berjalan, `include=stock`.
+- [x] Mutasi pada tes konkurensi membuktikan tesnya bisa gagal: tanpa pengurutan kunci tes A..F/F..A gagal dengan `503`
+      (deadlock PostgreSQL); tanpa kunci dan `FOR UPDATE` tes unit terakhir gagal dengan `500` (`CHECK qty_remaining >= 0`).
+- [x] Uji manual pada DB hasil `migrate-legacy` (data iAbu): HPP nota baru (3 barang asli) sama dengan hitungan FIFO manual dari
+      SQL; void mengembalikan stok persis; 60 retur atas baris nota iAbu = 201 semua; 25 void nota iAbu mengembalikan stok tepat;
+      kelima invarian stok sama seperti sebelum uji.
+
+Catatan hasil: stasiun `K1` hasil migrasi iAbu berstatus nonaktif (komputer lama), jadi tidak bisa dipakai menjual. Sebelum
+go-live buat stasiun baru (`glorypos device:create --outlet UTM --code K2 --name "Kasir 1"`) atau aktifkan K1 (Task 1.9 mencatatnya
+di checklist instalasi). Nomor nota baru dimulai dari 00001 per stasiun per bulan dan tidak bentrok dengan nomor lama iAbu.
 
 ---
 
@@ -268,6 +283,8 @@ Endpoint Purchases di kontrak.
   subdomain sendiri agar VPS bisa dipakai program lain). Tailscale di host.
 - `deploy/backup.sh` di VPS: `pg_dump -Fc` harian dari replica, simpan 30 hari. Backup off-site tanpa memakai
   internet apotek.
+- Stasiun kasir: stasiun `K1` hasil migrasi iAbu nonaktif; buat stasiun baru lewat `glorypos device:create` dan catat di
+  checklist instalasi.
 - `deploy/README.md`: instalasi dari nol (PC dan VPS), update, restore, hari peralihan dari iAbu
   (`reimport-legacy` terakhir, lalu iAbu berhenti dipakai).
 

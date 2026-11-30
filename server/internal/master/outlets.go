@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // zona waktu tertanam: PC apotek (Windows) tidak punya database zona IANA
@@ -13,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"glorypos/server/internal/apperr"
 	"glorypos/server/internal/auth"
 	"glorypos/server/internal/store"
 	"glorypos/shared/api"
@@ -162,11 +160,4 @@ func (s *Service) UpdateOutlet(ctx context.Context, actor auth.Principal, id uui
 	return out, err
 }
 
-// checkOutletAccess: owner boleh semua outlet; peran lain hanya outlet miliknya (cek di service,
-// CLAUDE.md "Keamanan dan peran").
-func checkOutletAccess(p auth.Principal, outletID uuid.UUID) error {
-	if p.Role == api.RoleOwner || slices.Contains(p.OutletIDs, outletID) {
-		return nil
-	}
-	return apperr.New(api.CodeOutletForbidden, "Anda tidak terdaftar di outlet itu")
-}
+func checkOutletAccess(p auth.Principal, outletID uuid.UUID) error { return p.CheckOutlet(outletID) }

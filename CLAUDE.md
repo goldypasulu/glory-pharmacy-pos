@@ -83,8 +83,12 @@ Jangan menambah atau mengganti dependensi di luar daftar ini tanpa bertanya dulu
 - **FIFO** per `(outlet_id, item_id)`, urut `received_at`, lalu `id`. HPP baris jual = jumlah `qty x unit_cost`
   dari batch yang terambil. Jangan ganti ke FEFO tanpa keputusan owner.
 - **Engine FIFO** murni ada di `shared/inventory`; server membungkusnya dengan transaksi DB.
-- **Penguncian:** saat posting, kunci batch dengan `SELECT ... FOR UPDATE` dan selalu urutkan berdasarkan
-  `item_id` sebelum mengunci, agar dua nota dengan banyak barang tidak deadlock.
+- **Penguncian** (paket `server/internal/stock`, jangan menulis ulang di tempat lain): urutan selalu nomor dokumen
+  (`doc_sequences`) -> baris dokumen asal bila ada (retur/void: `FOR UPDATE`) -> `stock.LockItems` (kunci transaksi per
+  outlet+barang, urut `item_id`) -> `Book.Load` (batch `FOR UPDATE`, urut FIFO). Kunci per barang diperlukan selain
+  `FOR UPDATE` karena yang terakhir tidak menjaga saat belum ada batch sama sekali (defisit vs pelunasan pembelian).
+  Urutan itu yang mencegah deadlock antar nota berisi banyak barang; tesnya (`TestConcurrentLockOrdering`) harus tetap
+  gagal bila pengurutan dibuang.
 - **Batch tidak pernah minus** (`CHECK qty_remaining >= 0`). Qty yang tidak tertutup batch = **defisit**: mutasi keluar
   dengan `batch_id NULL`, `unit_cost = items.last_cost` (bukan 0), dan `sale_lines.cogs_provisional = true`.
   Penjualan tidak pernah ditolak karena stok kurang.

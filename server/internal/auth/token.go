@@ -35,6 +35,15 @@ type Principal struct {
 	MustResetPassword bool
 }
 
+// CheckOutlet: owner boleh semua outlet; peran lain hanya outlet miliknya (403 outlet_forbidden).
+// Cek outlet dilakukan di service, bukan middleware (CLAUDE.md "Keamanan dan peran").
+func (p Principal) CheckOutlet(outletID uuid.UUID) error {
+	if p.Role == api.RoleOwner || slices.Contains(p.OutletIDs, outletID) {
+		return nil
+	}
+	return apperr.New(api.CodeOutletForbidden, "Anda tidak terdaftar di outlet itu")
+}
+
 // HasRole: true bila peran principal salah satu dari roles.
 func (p Principal) HasRole(roles ...string) bool {
 	return slices.Contains(roles, p.Role)

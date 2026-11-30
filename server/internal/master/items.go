@@ -655,3 +655,23 @@ func (s *Service) PutItemComponents(ctx context.Context, actor auth.Principal, i
 	})
 	return out, err
 }
+
+// StockFor mengembalikan ringkasan stok (satuan dasar) tiap barang di satu outlet; barang tanpa baris = 0.
+// Dipakai untuk ?include=stock&outlet_id= pada GET /items dan GET /items/{id}.
+func (s *Service) StockFor(ctx context.Context, actor auth.Principal, outletID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]api.ItemStock, error) {
+	if err := actor.CheckOutlet(outletID); err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]api.ItemStock, len(ids))
+	for _, id := range ids {
+		out[id] = api.ItemStock{}
+	}
+	rows, err := store.New(s.pool).StockBalancesForItems(ctx, store.StockBalancesForItemsParams{OutletID: outletID, ItemIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("stok barang: %w", err)
+	}
+	for _, r := range rows {
+		out[r.ItemID] = api.ItemStock{Qty: api.Qty{Decimal: r.Qty}, Value: api.Money{Decimal: r.Value}}
+	}
+	return out, nil
+}

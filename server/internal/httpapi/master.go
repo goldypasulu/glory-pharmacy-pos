@@ -343,10 +343,28 @@ func (h masterHandlers) listItems(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	withStock, outlet, err := includeStock(r)
+	if err != nil {
+		return err
+	}
 	out, err := h.svc.ListItems(r.Context(), principal(r), master.ItemListParams{
 		ListParams: lp, GroupID: group, CategoryID: category, IsActive: active})
 	if err != nil {
 		return err
+	}
+	if withStock && len(out.Data) > 0 {
+		ids := make([]uuid.UUID, len(out.Data))
+		for i, it := range out.Data {
+			ids[i] = it.ID
+		}
+		st, err := h.svc.StockFor(r.Context(), principal(r), *outlet, ids)
+		if err != nil {
+			return err
+		}
+		for i := range out.Data {
+			s := st[out.Data[i].ID]
+			out.Data[i].Stock = &s
+		}
 	}
 	WriteJSON(w, r, http.StatusOK, out)
 	return nil
@@ -357,12 +375,42 @@ func (h masterHandlers) getItem(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	withStock, outlet, err := includeStock(r)
+	if err != nil {
+		return err
+	}
 	out, err := h.svc.GetItem(r.Context(), id)
 	if err != nil {
 		return err
 	}
+	if withStock {
+		st, err := h.svc.StockFor(r.Context(), principal(r), *outlet, []uuid.UUID{id})
+		if err != nil {
+			return err
+		}
+		s := st[id]
+		out.Stock = &s
+	}
 	WriteJSON(w, r, http.StatusOK, out)
 	return nil
+}
+
+// includeStock membaca ?include=stock&outlet_id=. include selain "stock" = 400; stock tanpa outlet_id = 400.
+func includeStock(r *http.Request) (bool, *uuid.UUID, error) {
+	switch r.URL.Query().Get("include") {
+	case "":
+		return false, nil, nil
+	case "stock":
+		outlet, err := queryUUID(r, "outlet_id")
+		if err != nil {
+			return false, nil, err
+		}
+		if outlet == nil {
+			return false, nil, apperr.Validation("outlet_id wajib untuk include=stock", api.ErrorDetail{Field: "outlet_id", Issue: "required"})
+		}
+		return true, outlet, nil
+	}
+	return false, nil, apperr.Validation("include hanya mendukung stock", api.ErrorDetail{Field: "include", Issue: "invalid_value", Expected: "stock"})
 }
 
 func (h masterHandlers) itemByBarcode(w http.ResponseWriter, r *http.Request) error {

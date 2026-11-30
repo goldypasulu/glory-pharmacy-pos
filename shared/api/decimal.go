@@ -21,6 +21,9 @@ type Qty struct{ decimal.Decimal }
 // Cost: harga pokok per satuan dasar, 4 desimal.
 type Cost struct{ decimal.Decimal }
 
+// Pct: persen (diskon), 4 desimal.
+type Pct struct{ decimal.Decimal }
+
 func marshalFixed(d decimal.Decimal, scale int32) ([]byte, error) {
 	return json.Marshal(d.StringFixed(scale))
 }
@@ -43,6 +46,7 @@ func unmarshalFixed(b []byte, scale int32, name string) (decimal.Decimal, error)
 func (m Money) MarshalJSON() ([]byte, error) { return marshalFixed(m.Decimal, 2) }
 func (q Qty) MarshalJSON() ([]byte, error)   { return marshalFixed(q.Decimal, 3) }
 func (c Cost) MarshalJSON() ([]byte, error)  { return marshalFixed(c.Decimal, 4) }
+func (p Pct) MarshalJSON() ([]byte, error)   { return marshalFixed(p.Decimal, 4) }
 
 func (m *Money) UnmarshalJSON(b []byte) (err error) {
 	m.Decimal, err = unmarshalFixed(b, 2, "uang")
@@ -56,6 +60,11 @@ func (q *Qty) UnmarshalJSON(b []byte) (err error) {
 
 func (c *Cost) UnmarshalJSON(b []byte) (err error) {
 	c.Decimal, err = unmarshalFixed(b, 4, "biaya")
+	return err
+}
+
+func (p *Pct) UnmarshalJSON(b []byte) (err error) {
+	p.Decimal, err = unmarshalFixed(b, 4, "persen")
 	return err
 }
 

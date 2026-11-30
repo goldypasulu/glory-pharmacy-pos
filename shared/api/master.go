@@ -205,6 +205,7 @@ type Item struct {
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
 	DeletedAt            *time.Time `json:"deleted_at"`
+	Stock                *ItemStock `json:"stock,omitempty"` // hanya bila diminta ?include=stock&outlet_id=
 }
 
 // ItemUnit adalah satuan barang. Conversion = isi dalam satuan dasar.

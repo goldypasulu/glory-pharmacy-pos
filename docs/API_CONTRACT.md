@@ -112,7 +112,7 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | PUT | `/settings/{key}` | O,A | 1.3 | `{outlet_id \| null, value}` -> upsert, satu baris per (outlet, key); audit log |
 | GET/POST/PATCH/DELETE | `/units`, `/item-groups`, `/item-categories`, `/brands`, `/expense-categories` | baca semua; tulis O,A,P | 1.3 | data referensi; DELETE = soft delete |
 | GET/POST/PATCH/DELETE | `/partners?type=` | baca semua; tulis O,A,P | 1.3 | supplier, customer, doctor, sales |
-| GET | `/items?q=&group_id=&category_id=&is_active=` | semua | 1.3 | `q` cocok ke `code`, `name`, `generic_name`, barcode; `?include=stock` menyusul di Task 1.5 |
+| GET | `/items?q=&group_id=&category_id=&is_active=` | semua | 1.3 | `q` cocok ke `code`, `name`, `generic_name`, barcode; `?include=stock&outlet_id=` menambah `stock: {qty, value}` (juga di `GET /items/{id}`) |
 | GET | `/items/{id}` | semua | 1.3 | termasuk `units`, `prices`, `components` |
 | GET | `/items/by-barcode/{barcode}` | semua | 1.3 | respons sama dengan `GET /items/{id}`; 404 bila tidak ada |
 | POST/PATCH/DELETE | `/items`, `/items/{id}` | O,A,P | 1.3 | POST membuat satuan dasar otomatis; `kind` dan `base_unit_id` tidak bisa diubah; DELETE ditolak bila masih ada stok |
@@ -122,15 +122,15 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | GET/POST | `/purchases` | O,A,P | 1.6 | POST = faktur PBF; batch + ED wajib per baris |
 | GET | `/purchases/{id}` | O,A,P,S | 1.6 | |
 | POST | `/purchases/{id}/void` | O,A | 1.6 | ditolak bila batch-nya sudah terpakai |
-| GET | `/sales?outlet_id=&from=&to=&type=&cashier_id=` | O,A,S,P | 1.5 | |
+| GET | `/sales?outlet_id=&from=&to=&type=&status=&cashier_id=&q=` | O,A,S,P | 1.5 | `outlet_id` wajib; nota terbaru dulu; `from`/`to` tanggal bisnis (YYYY-MM-DD, inklusif, zona waktu outlet), default 30 hari terakhir; `q` = potongan nomor |
 | GET | `/sales/{id}` | O,A,S,P | 1.5 | termasuk `lines`, `payments` |
-| POST | `/sales` | O,A,S,P,C | 1.5 | penjualan kasir (`pos`), faktur jual (`invoice`), retur (`return`); lihat bagian 5 |
-| POST | `/sales/{id}/void` | O,A,S | 1.5 | `{reason}`; audit log |
-| GET | `/stock/balances?outlet_id=&q=` | semua | 1.5 | dari `v_stock_balance` |
-| GET | `/stock/batches?outlet_id=&item_id=` | semua | 1.5 | |
-| GET | `/stock/card?outlet_id=&item_id=&from=&to=` | O,A,S,P | 1.5 | kartu stok dari `stock_movements` |
-| GET | `/stock/deficits?outlet_id=` | O,A,S,P | 1.5 | `v_stock_deficits` |
-| GET | `/stock/expiry?outlet_id=&status=` | semua | 1.5 | `v_stock_expiry` |
+| POST | `/sales` | O,A,S,P,C | 1.5 | `201` nota dibuat, `200` pengulangan persis dari nota yang sama; kasir hanya `pos`; lihat bagian 5 |
+| POST | `/sales/{id}/void` | O,A,S | 1.5 | `{reason}` -> nota (status `void`); audit log; lihat bagian 8 |
+| GET | `/stock/balances?outlet_id=&q=&low=&limit=&cursor=` | semua | 1.5 | semua barang `stock` (stok 0 ikut tampil), urut nama; `low=true` = stok <= `min_stock`; qty dan nilai dari `v_stock_balance` (defisit mengurangi) |
+| GET | `/stock/batches?outlet_id=&item_id=&include_empty=` | semua | 1.5 | `item_id` wajib; batch yang masih berisi, urutan FIFO |
+| GET | `/stock/card?outlet_id=&item_id=&from=&to=` | O,A,S,P | 1.5 | `from`/`to` wajib (maks 366 hari); `{opening_qty, closing_qty, entries[]}` dengan `balance_after` berjalan; `deficit: true` = mutasi keluar tanpa batch |
+| GET | `/stock/deficits?outlet_id=` | O,A,S,P | 1.5 | barang terjual saat stok sistem habis (HPP sementara = `last_cost`) |
+| GET | `/stock/expiry?outlet_id=&status=` | semua | 1.5 | batch berisi, terdekat kedaluwarsa dulu; `status` = `expired\|lt_1_month\|lt_3_months\|lt_6_months\|ok\|unknown` |
 | POST | `/opnames` | O,A,S,P | 1.7 | `{id, outlet_id, number, scope_note}` -> draft |
 | GET | `/opnames/{id}` | O,A,S,P | 1.7 | |
 | PUT | `/opnames/{id}/lines` | O,A,S,P,C | 1.7 | upsert baris hitung (id baris dari klien) |
@@ -186,8 +186,10 @@ Satu nota per permintaan, diposting dalam satu transaksi DB. Server membuat `num
 - Barang `drug_class` `psikotropika` / `narkotika` / `oot` dengan `requires_prescription` wajib `prescription_no` dan `patient_name`.
 - Stok kurang **tidak** membuat record ditolak (menjadi defisit).
 
-**Respons `201`**: objek `sale` lengkap (bagian 6) termasuk `number`, `cogs_total`, dan `lines[].cogs_provisional`.
-POST ulang dengan `id` dan isi sama = `200` dengan nota yang sudah ada; `id` sama isi berbeda = `409 conflict`.
+**Respons:** objek `sale` lengkap (bagian 6) termasuk `number`, `cogs_total`, dan `lines[].cogs` / `cogs_provisional`.
+`201` bila nota dibuat. POST ulang dengan `id` dan isi sama persis (klik ganda, jaringan putus di tengah) = `200` dengan nota
+yang sudah ada, tanpa memotong stok lagi dan tanpa menghabiskan nomor; `id` sama tetapi isi berbeda = `409 conflict`
+(`details[0].field = "id"`). Yang dibandingkan adalah isi nota (header, baris, pembayaran), bukan `id` baris atau `number`.
 
 ## 6. Objek master di endpoint web
 
@@ -226,3 +228,32 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
   satuan dasar racikan.
 - **Pengaturan:** `outlet_id` hanya untuk outlet milik pemanggil (owner: semua); selain itu `403 outlet_forbidden`.
   Nilai global hanya O,A.
+
+## 8. Aturan nota dan stok (Task 1.5)
+
+- **Server yang menentukan:** `number` (`{OUTLET}-{DEVICE}-{YYMM}-{urut}`, YYMM menurut zona waktu outlet dari `occurred_at`),
+  `cashier_id` (= pemilik token), HPP, `payment_status`, `status`. Nilai dari klien untuk kolom itu diabaikan.
+  Server tidak mencocokkan `price` dengan daftar harga; yang diperiksa adalah aritmatika nota.
+- **Validasi (`400 validation_failed`, `details[].field` bergaya `lines[0].qty`):**
+  - hitungan: `subtotal`, `total`, `lines[i].total`, `lines[i].qty_base` (`sum_mismatch`, `total_mismatch`, `qty_base_mismatch`),
+    jumlah `payments` = `total`, tunai = `cash_tendered - change_amount` (`cash_mismatch`), `credit_amount` = jumlah pembayaran `credit`;
+  - barang: ada, aktif, boleh dijual (`not_sellable`), satuan milik barang dengan `conversion` yang sama dengan data barang
+    (`not_item_unit`, `conversion_mismatch`), racikan harus punya komposisi (`compound_without_components`);
+  - `credit_amount > 0` butuh `customer_id` dan `due_date` (`required_for_credit`);
+  - barang psikotropika/narkotika/OOT yang `requires_prescription` butuh `prescription_no` dan `patient_name`
+    (`required_for_controlled_drug`);
+  - `device_id` harus stasiun aktif milik outlet itu; `outlet_id` harus outlet milik pemanggil (`403 outlet_forbidden`);
+    `occurred_at` tidak lebih dari 24 jam ke depan.
+- **Stok:** FIFO per (outlet, barang). Stok kurang tidak menolak nota: sisanya jadi mutasi defisit (`batch_id` null) pada
+  `items.last_cost`, dan `lines[].cogs_provisional = true`. Racikan memotong stok bahan; HPP baris = jumlah HPP bahan.
+  Barang `service` / `non_stock` tidak membuat mutasi.
+- **Retur** (`type = return`, `ref_sale_id` = nota `pos`/`invoice` yang masih `posted`; tiap baris `ref_line_id`, barang sama,
+  satu baris retur per baris asal): stok kembali ke batch asal mulai dari alokasi terakhir; bagian yang dulu defisit mengurangi
+  mutasi defisitnya. `cash_tendered`, `change_amount`, `credit_amount` wajib 0; `payments` = uang yang dikembalikan.
+  Aturan bisnis (`422`): `return_exceeds_sold` (qty kumulatif melebihi qty asal), `refund_exceeds_sold` (uang kembali kumulatif
+  melebihi `total` baris asal), `ref_sale_not_returnable` (nota asal retur atau void), `compound_not_returnable` (racikan tidak
+  bisa diretur; gunakan void). Kasir tidak boleh membuat retur atau faktur (`403`). Retur tidak mengurangi piutang nota kredit.
+- **Void** (`POST /sales/{id}/void`): mutasi nota dihapus (soft delete), qty kembali persis ke batch asalnya, defisitnya
+  hilang, status `void`, dan `audit_logs` memuat alasan dan pelaku. `422`: `sale_already_void`, `return_not_voidable`
+  (dokumen retur tidak bisa di-void), `sale_has_returns` (retur sisanya), `sale_has_payments` (`credit_paid > 0`).
+  Nota yang sudah void tetap bisa dibaca (`GET /sales/{id}`) dan tampil di daftar dengan `status = void`.

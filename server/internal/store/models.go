@@ -610,6 +610,13 @@ type Device struct {
 	DeletedAt    *time.Time    `json:"deleted_at"`
 }
 
+type DocSequence struct {
+	OutletID  uuid.UUID `json:"outlet_id"`
+	Prefix    string    `json:"prefix"`
+	Period    string    `json:"period"`
+	LastValue int32     `json:"last_value"`
+}
+
 type Expense struct {
 	ID            uuid.UUID       `json:"id"`
 	OutletID      uuid.UUID       `json:"outlet_id"`
