@@ -84,14 +84,18 @@ Jangan menambah atau mengganti dependensi di luar daftar ini tanpa bertanya dulu
   dari batch yang terambil. Jangan ganti ke FEFO tanpa keputusan owner.
 - **Engine FIFO** murni ada di `shared/inventory`; server membungkusnya dengan transaksi DB.
 - **Penguncian** (paket `server/internal/stock`, jangan menulis ulang di tempat lain): urutan selalu nomor dokumen
-  (`doc_sequences`) -> baris dokumen asal bila ada (retur/void: `FOR UPDATE`) -> `stock.LockItems` (kunci transaksi per
-  outlet+barang, urut `item_id`) -> `Book.Load` (batch `FOR UPDATE`, urut FIFO). Kunci per barang diperlukan selain
-  `FOR UPDATE` karena yang terakhir tidak menjaga saat belum ada batch sama sekali (defisit vs pelunasan pembelian).
-  Urutan itu yang mencegah deadlock antar nota berisi banyak barang; tesnya (`TestConcurrentLockOrdering`) harus tetap
-  gagal bila pengurutan dibuang.
+  (`doc_sequences`) -> `stock.LockItems` (kunci transaksi per outlet+barang, urut `item_id`) -> baris dokumen asal bila
+  ada (retur/void: `FOR UPDATE`; nota yang diubah pelunasan defisit) -> `Book.Load` (batch `FOR UPDATE`, urut FIFO).
+  Kunci barang **harus mendahului** kunci baris dokumen: pembelian yang melunasi defisit mengubah baris nota lama setelah
+  memegang kunci barang, jadi retur/void yang mengunci baris nota dulu akan deadlock dengannya. Kunci per barang juga
+  diperlukan selain `FOR UPDATE` karena yang terakhir tidak menjaga saat belum ada batch sama sekali (defisit vs pelunasan).
+  Tes yang menjaga urutan ini harus tetap gagal bila urutan dibalik atau kunci dibuang: `TestConcurrentLockOrdering`,
+  `TestConcurrentSellLastUnit`, `TestPurchaseRacingSaleLeavesNoStrandedDeficit`, `TestPurchaseSettlementVsReturnNoDeadlock`.
 - **Batch tidak pernah minus** (`CHECK qty_remaining >= 0`). Qty yang tidak tertutup batch = **defisit**: mutasi keluar
   dengan `batch_id NULL`, `unit_cost = items.last_cost` (bukan 0), dan `sale_lines.cogs_provisional = true`.
   Penjualan tidak pernah ditolak karena stok kurang.
+- **HPP pembelian:** `unit_cost` batch = harga x (1 - diskon%) / konversi per satuan dasar (4 desimal, tanpa pajak);
+  `items.last_cost` mengikuti pembelian terbaru menurut tanggal.
 - **Pelunasan defisit:** saat batch baru masuk (pembelian, opname plus, transfer masuk), alokasikan defisit tertua
   dulu ke batch itu. Isi `batch_id`, perbarui `unit_cost`, `sale_lines.cogs`, `sales.cogs_total`, dan matikan
   `cogs_provisional` bila barisnya sudah tertutup penuh.

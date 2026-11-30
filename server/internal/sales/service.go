@@ -2,8 +2,6 @@ package sales
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -150,11 +148,6 @@ type ListParams struct {
 	Limit     *int
 }
 
-type saleCursor struct {
-	At time.Time `json:"t"`
-	ID uuid.UUID `json:"i"`
-}
-
 // List: nota terbaru dulu, paging keyset (occurred_at, id).
 func (s *Service) List(ctx context.Context, actor auth.Principal, p ListParams) (api.List[api.SaleSummary], error) {
 	var v vd
@@ -192,7 +185,7 @@ func (s *Service) List(ctx context.Context, actor auth.Principal, p ListParams) 
 	if err != nil {
 		return api.List[api.SaleSummary]{}, fmt.Errorf("zona waktu outlet %q: %w", outlet.Timezone, err)
 	}
-	from, to, err := dateRange(s.now().In(loc), loc, p.From, p.To)
+	from, to, err := page.DateRange(s.now().In(loc), loc, p.From, p.To)
 	if err != nil {
 		return api.List[api.SaleSummary]{}, err
 	}
@@ -205,15 +198,11 @@ func (s *Service) List(ctx context.Context, actor auth.Principal, p ListParams) 
 	}
 	arg.Q = page.Like(p.Q)
 	if p.Cursor != "" {
-		var c saleCursor
-		b, err := base64.RawURLEncoding.DecodeString(p.Cursor)
-		if err == nil {
-			err = json.Unmarshal(b, &c)
-		}
-		if err != nil || c.ID == uuid.Nil {
+		at, id, ok := page.DecodeTime(p.Cursor)
+		if !ok {
 			return api.List[api.SaleSummary]{}, apperr.Validation("cursor tidak valid", api.ErrorDetail{Field: "cursor", Issue: "invalid_value"})
 		}
-		arg.AfterAt, arg.AfterID = &c.At, uuid.NullUUID{UUID: c.ID, Valid: true}
+		arg.AfterAt, arg.AfterID = &at, uuid.NullUUID{UUID: id, Valid: true}
 	}
 	rows, err := q.ListSales(ctx, arg)
 	if err != nil {
@@ -223,8 +212,7 @@ func (s *Service) List(ctx context.Context, actor auth.Principal, p ListParams) 
 	if len(rows) > limit {
 		rows = rows[:limit]
 		last := rows[len(rows)-1]
-		b, _ := json.Marshal(saleCursor{At: last.OccurredAt.UTC(), ID: last.ID})
-		c := base64.RawURLEncoding.EncodeToString(b)
+		c := page.EncodeTime(last.OccurredAt, last.ID)
 		next = &c
 	}
 	out := make([]api.SaleSummary, len(rows))
@@ -234,32 +222,4 @@ func (s *Service) List(ctx context.Context, actor auth.Principal, p ListParams) 
 			Total: api.Money{Decimal: r.Total}, CogsTotal: api.Money{Decimal: r.CogsTotal}, PaymentStatus: string(r.PaymentStatus), Status: string(r.Status)}
 	}
 	return api.List[api.SaleSummary]{Data: out, NextCursor: next}, nil
-}
-
-// dateRange mengubah from/to (tanggal bisnis, inklusif) menjadi [from, to) dalam waktu absolut.
-// Kosong = 30 hari terakhir sampai hari ini.
-func dateRange(nowLocal time.Time, loc *time.Location, from, to string) (time.Time, time.Time, error) {
-	parse := func(field, s string, def time.Time) (time.Time, error) {
-		if s == "" {
-			return def, nil
-		}
-		t, err := time.ParseInLocation("2006-01-02", s, loc)
-		if err != nil {
-			return time.Time{}, apperr.Validation(field+" harus tanggal YYYY-MM-DD", api.ErrorDetail{Field: field, Issue: "invalid_value", Expected: "YYYY-MM-DD"})
-		}
-		return t, nil
-	}
-	midnight := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
-	f, err := parse("from", from, midnight.AddDate(0, 0, -30))
-	if err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	t, err := parse("to", to, midnight)
-	if err != nil {
-		return time.Time{}, time.Time{}, err
-	}
-	if t.Before(f) {
-		return time.Time{}, time.Time{}, apperr.Validation("to tidak boleh sebelum from", api.ErrorDetail{Field: "to", Issue: "before_from"})
-	}
-	return f.UTC(), t.AddDate(0, 0, 1).UTC(), nil
 }

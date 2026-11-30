@@ -178,6 +178,17 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 
 	var origLines map[uuid.UUID]store.SaleLine
 	if isReturn {
+		// Urutan kunci: barang dulu, baru baris nota asal. Pembelian yang melunasi defisit mengubah baris nota
+		// setelah memegang kunci barang; urutan sebaliknya di sini akan membuat deadlock.
+		var stockIDs []uuid.UUID
+		for _, l := range d.lines {
+			if it, ok := items[l.ItemID]; ok && it.item.Kind == store.ItemKindStock {
+				stockIDs = append(stockIDs, it.item.ID)
+			}
+		}
+		if err := stock.LockItems(ctx, q, req.OutletID, stockIDs); err != nil {
+			return api.Sale{}, err
+		}
 		if _, origLines, err = s.loadOriginal(ctx, q, req, &v); err != nil {
 			return api.Sale{}, err
 		}

@@ -210,15 +210,29 @@ di checklist instalasi). Nomor nota baru dimulai dari 00001 per stasiun per bula
 `SettleDeficits` untuk outlet dan barang itu (update mutasi defisit, `sale_lines.cogs`, `sales.cogs_total`,
 `cogs_provisional`). `payment_status` dari `paid_amount`. Void pembelian hanya bila semua batch-nya belum terpakai.
 Endpoint Purchases di kontrak.
+Keputusan lingkup: tanpa retur pembelian; diskon/pajak/biaya tingkat faktur tidak dialokasikan ke batch (seperti iAbu); faktur PBF
+yang sama (pemasok + nomor) ditolak; urutan kunci diubah menjadi nomor -> kunci barang -> baris dokumen asal -> batch (lihat
+CLAUDE.md), karena pelunasan defisit mengubah baris nota lama setelah memegang kunci barang.
 
 **Kriteria**
-- [ ] Pembelian melunasi defisit dari dua nota berbeda; HPP kedua nota berubah dari biaya sementara ke biaya batch baru
+- [x] Pembelian melunasi defisit dari dua nota berbeda; HPP kedua nota berubah dari biaya sementara ke biaya batch baru
       dan `cogs_provisional` mati.
-- [ ] Pembelian yang hanya melunasi sebagian defisit: sisa defisit tetap, flag tetap menyala pada baris yang belum lunas.
-- [ ] `last_cost` terhitung benar untuk satuan BOX isi 10 dengan diskon persen.
-- [ ] ED kosong ditolak saat setting aktif.
-- [ ] Void ditolak bila batch sudah terpakai, berhasil bila belum.
-- [ ] Invarian stok tetap benar setelah semua skenario.
+- [x] Pembelian yang hanya melunasi sebagian defisit: sisa defisit tetap, flag tetap menyala pada baris yang belum lunas.
+- [x] `last_cost` terhitung benar untuk satuan BOX isi 10 dengan diskon persen.
+- [x] ED kosong ditolak saat setting aktif.
+- [x] Void ditolak bila batch sudah terpakai, berhasil bila belum.
+- [x] Invarian stok tetap benar setelah semua skenario.
+- [x] Tes: faktur ganda (id sama isi sama = 200, isi berbeda = 409, serentak = satu faktur), validasi lengkap, setting ED per outlet,
+      pelunasan defisit bahan racikan, retur atas baris yang sudah dilunasi, peran (O,A,P / detail + S / void O,A).
+- [x] Tes konkurensi terbukti bisa gagal lewat mutasi: pembelian tanpa kunci barang meninggalkan defisit padahal batch berisi
+      (putaran pertama); retur dengan urutan kunci lama deadlock (503) melawan pembelian (putaran pertama).
+- [x] Uji manual pada DB hasil `migrate-legacy`: barang nyata dijual melebihi stok (defisit 10), faktur 3 kemasan isi 10 diskon 5%
+      menghasilkan HPP 1.900 per satuan dasar; HPP kedua nota berubah tepat, defisit 0, void faktur ditolak lalu berhasil setelah
+      nota di-void, stok dan `last_cost` kembali persis, invarian stok bersih.
+
+Catatan hasil: rumus HPP batch sama persis di 8.500 dari 8.537 batch iAbu; 21 sisanya beda < Rp0,001 (iAbu membulatkan harga
+bersih ke 2-3 desimal), 16 lainnya anomali data lama (HPP diedit manual, satu batch berbiaya 0). 4.772 batch lama tidak punya ED,
+jadi aturan ED wajib hanya berlaku untuk pembelian baru.
 
 ---
 

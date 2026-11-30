@@ -84,7 +84,6 @@ func checkReturnLines(d *doc, items map[uuid.UUID]*itemInfo, origLines map[uuid.
 func (s *Service) planReturns(ctx context.Context, q *store.Queries, d *doc, items map[uuid.UUID]*itemInfo,
 	origLines map[uuid.UUID]store.SaleLine, lineCogs []decimal.Decimal, lineProv []bool) ([]returnLine, error) {
 
-	var stockIDs []uuid.UUID
 	for _, l := range d.lines {
 		it := items[l.ItemID]
 		ol := origLines[*l.RefLineID]
@@ -101,12 +100,6 @@ func (s *Service) planReturns(ctx context.Context, q *store.Queries, d *doc, ite
 		if done.Total.Add(l.Total.Decimal).GreaterThan(ol.Total) {
 			return nil, apperr.BusinessRule("refund_exceeds_sold", fmt.Sprintf("Uang kembali melebihi harga jual baris (%s)", ol.Total.StringFixed(2)))
 		}
-		if it.item.Kind == store.ItemKindStock {
-			stockIDs = append(stockIDs, it.item.ID)
-		}
-	}
-	if err := stock.LockItems(ctx, q, d.req.OutletID, stockIDs); err != nil {
-		return nil, err
 	}
 
 	var plans []returnLine

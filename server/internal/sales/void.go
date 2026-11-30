@@ -34,15 +34,35 @@ func (s *Service) Void(ctx context.Context, actor auth.Principal, id uuid.UUID, 
 	}
 	var out api.Sale
 	err := store.WithTx(ctx, s.pool, func(q *store.Queries) error {
-		sale, err := q.GetSaleForUpdate(ctx, id)
+		// Urutan kunci: barang dulu, baru baris nota (lihat paket stock). Barang yang terlibat dibaca tanpa kunci
+		// lebih dulu; setelah semua kunci terpegang, status dan mutasi dibaca ulang.
+		probe, err := q.GetSale(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notFound("Nota")
 		}
 		if err != nil {
 			return fmt.Errorf("ambil nota: %w", err)
 		}
-		if err := actor.CheckOutlet(sale.OutletID); err != nil {
+		if err := actor.CheckOutlet(probe.OutletID); err != nil {
+			return notFound("Nota") // jangan membocorkan keberadaan nota outlet lain
+		}
+		pre, err := q.ListSaleMovements(ctx, nn(id))
+		if err != nil {
+			return fmt.Errorf("mutasi nota: %w", err)
+		}
+		preItems := make([]uuid.UUID, len(pre))
+		for i, m := range pre {
+			preItems[i] = m.ItemID
+		}
+		if err := stock.LockItems(ctx, q, probe.OutletID, preItems); err != nil {
+			return err
+		}
+		sale, err := q.GetSaleForUpdate(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return notFound("Nota")
+		}
+		if err != nil {
+			return fmt.Errorf("ambil nota: %w", err)
 		}
 		switch {
 		case sale.Status == store.DocStatusVoid:
@@ -76,8 +96,8 @@ func (s *Service) Void(ctx context.Context, actor auth.Principal, id uuid.UUID, 
 				perBatch[m.BatchID.UUID] = perBatch[m.BatchID.UUID].Add(m.QtyBase.Neg())
 			}
 		}
-		if err := stock.LockItems(ctx, q, sale.OutletID, itemIDs); err != nil {
-			return err
+		if !sameItems(preItems, itemIDs) { // mutasi berubah di antara dua pembacaan: ulangi dari awal oleh klien
+			return &apperr.Error{Code: api.CodeConflict, Message: "Nota baru saja berubah, coba lagi"}
 		}
 		if len(batchIDs) > 0 {
 			if _, err := q.LockBatchesByIDs(ctx, stock.SortedUnique(batchIDs)); err != nil {
@@ -114,4 +134,18 @@ func (s *Service) Void(ctx context.Context, actor auth.Principal, id uuid.UUID, 
 	}
 	s.log.InfoContext(ctx, "nota di-void", "sale_id", id, "user_id", actor.UserID)
 	return out, nil
+}
+
+// sameItems: himpunan barang sama (urutan dan duplikat tidak dihitung).
+func sameItems(a, b []uuid.UUID) bool {
+	x, y := stock.SortedUnique(a), stock.SortedUnique(b)
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }

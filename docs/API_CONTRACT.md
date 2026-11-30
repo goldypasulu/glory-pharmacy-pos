@@ -119,9 +119,9 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | PUT | `/items/{id}/units` | O,A,P | 1.3 | `{units:[{unit_id, conversion, is_base, barcode}]}` ganti seluruh daftar (yang hilang di-soft-delete); respons = item lengkap |
 | PUT | `/items/{id}/prices` | O,A,P | 1.3 | `{prices:[{unit_id, outlet_id, price_level, min_qty, price}]}` ganti seluruh daftar; perubahan dicatat di audit log (`price_change`) |
 | PUT | `/items/{id}/components` | O,A,P | 1.3 | `{components:[{component_id, qty_base}]}` komposisi racikan (hanya `kind=compound`) |
-| GET/POST | `/purchases` | O,A,P | 1.6 | POST = faktur PBF; batch + ED wajib per baris |
-| GET | `/purchases/{id}` | O,A,P,S | 1.6 | |
-| POST | `/purchases/{id}/void` | O,A | 1.6 | ditolak bila batch-nya sudah terpakai |
+| GET/POST | `/purchases` | O,A,P | 1.6 | GET `?outlet_id=&from=&to=&supplier_id=&status=&q=&limit=&cursor=` (`outlet_id` wajib, terbaru dulu); POST = faktur PBF (`201` dibuat, `200` pengulangan persis); lihat bagian 9 |
+| GET | `/purchases/{id}` | O,A,P,S | 1.6 | faktur + `lines[].batch_id` |
+| POST | `/purchases/{id}/void` | O,A | 1.6 | `{reason}` -> faktur (status `void`); ditolak bila batch-nya sudah terpakai; audit log |
 | GET | `/sales?outlet_id=&from=&to=&type=&status=&cashier_id=&q=` | O,A,S,P | 1.5 | `outlet_id` wajib; nota terbaru dulu; `from`/`to` tanggal bisnis (YYYY-MM-DD, inklusif, zona waktu outlet), default 30 hari terakhir; `q` = potongan nomor |
 | GET | `/sales/{id}` | O,A,S,P | 1.5 | termasuk `lines`, `payments` |
 | POST | `/sales` | O,A,S,P,C | 1.5 | `201` nota dibuat, `200` pengulangan persis dari nota yang sama; kasir hanya `pos`; lihat bagian 5 |
@@ -257,3 +257,32 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
   hilang, status `void`, dan `audit_logs` memuat alasan dan pelaku. `422`: `sale_already_void`, `return_not_voidable`
   (dokumen retur tidak bisa di-void), `sale_has_returns` (retur sisanya), `sale_has_payments` (`credit_paid > 0`).
   Nota yang sudah void tetap bisa dibaca (`GET /sales/{id}`) dan tampil di daftar dengan `status = void`.
+
+## 9. Aturan pembelian (Task 1.6)
+
+- **Server yang menentukan:** `number` (`{OUTLET}-BL-{YYMM}-{urut}`, mis. `UTM-BL-2611-00001`, urutan sendiri per bulan),
+  `created_by` (= pemilik token), `status`, `payment_status` (`paid_amount` >= `total` = `paid`; > 0 = `partial`; selain itu `unpaid`).
+  `due_date` kosong dan belum lunas: diturunkan dari `payment_term_days` pemasok (bila > 0).
+- **Rumus** (sama dengan data iAbu): `lines[].total = round2(qty x price x (1 - discount_pct/100) + tax)`;
+  `subtotal = jumlah total baris`; `total = subtotal - discount + tax + other_cost`; `paid_amount <= total`. HPP batch per satuan
+  dasar = `price x (1 - discount_pct/100) / conversion`, dibulatkan 4 desimal, tanpa pajak. Diskon, pajak, dan biaya tingkat
+  faktur tidak dibebankan ke batch. `price` per satuan baris (`unit_id`) dalam string 4 desimal.
+- **Validasi (`400`):** pemasok harus `supplier` (`not_found`); barang `kind = stock`, aktif (`not_purchasable`, `not_active`);
+  satuan dan `conversion` sama dengan data barang; `expiry_date` (YYYY-MM-DD) wajib selama setting `require_expiry_on_purchase`
+  bukan `false` (override outlet menang; bila setting belum ada = wajib) dan tidak boleh sebelum tanggal faktur
+  (`before_purchase_date`); `occurred_at` tidak lebih dari 24 jam ke depan.
+- **Faktur ganda:** pemasok + `supplier_invoice_no` yang sama dengan faktur yang masih berlaku = `409 conflict`
+  (`details[0].field = "supplier_invoice_no"`). Setelah faktur itu di-void, nomornya boleh dimasukkan lagi.
+- **Efek stok:** satu batch per baris (`received_at` = `occurred_at`, `qty_in` = `qty_base`) dan satu mutasi `purchase`.
+  `items.last_cost` = HPP batch, kecuali sudah ada batch pembelian yang lebih baru menurut tanggal (faktur susulan tidak
+  menimpa biaya terbaru).
+- **Pelunasan defisit:** setelah batch dibuat, defisit barang itu (`GET /stock/deficits`) dilunasi tertua dulu. Mutasi yang
+  tertutup penuh menunjuk batch baru dengan biayanya; yang tertutup sebagian dipecah (sisanya tetap defisit pada biaya
+  sementara). `sale_lines.cogs` berubah sebesar `qty x (biaya batch - biaya sementara)`, `sales.cogs_total` mengikuti, dan
+  `cogs_provisional` mati bila baris itu tidak punya defisit lagi. Batch yang melunasi defisit dihitung terpakai.
+- **Void** (`POST /purchases/{id}/void`): batch dan mutasi masuknya dihapus (soft delete), status `void`, `last_cost` kembali
+  ke biaya batch terbaru yang tersisa (hanya bila nilainya masih dari faktur ini), alasan dan pelaku masuk `audit_logs`.
+  `422`: `purchase_already_void`, `purchase_has_payments` (`paid_amount > 0`), `batch_in_use` (ada mutasi lain pada batch:
+  terjual, diretur, melunasi defisit; penjualan yang sudah di-void tidak dihitung).
+- **Belum ada:** retur pembelian (`type = return`) dan pembayaran hutang (Fase 3).
+

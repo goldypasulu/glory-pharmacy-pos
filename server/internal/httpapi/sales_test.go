@@ -124,13 +124,13 @@ func (e *authEnv) checkInvariants() {
 	}
 }
 
-// tryPost aman dipanggil dari goroutine (tidak memanggil t.Fatal).
-func (e *authEnv) tryPost(tok string, body any) (int, []byte, error) {
+// tryJSON aman dipanggil dari goroutine (tidak memanggil t.Fatal).
+func (e *authEnv) tryJSON(method, path, tok string, body any) (int, []byte, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return 0, nil, err
 	}
-	req, err := http.NewRequest("POST", e.srv.URL+"/api/v1/sales", bytes.NewReader(b))
+	req, err := http.NewRequest(method, e.srv.URL+"/api/v1"+path, bytes.NewReader(b))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -142,6 +142,10 @@ func (e *authEnv) tryPost(tok string, body any) (int, []byte, error) {
 	defer resp.Body.Close()
 	out, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, out, err
+}
+
+func (e *authEnv) tryPost(tok string, body any) (int, []byte, error) {
+	return e.tryJSON("POST", "/sales", tok, body)
 }
 
 func (e *authEnv) postSale(tok string, r api.SaleCreateRequest) api.Sale {
