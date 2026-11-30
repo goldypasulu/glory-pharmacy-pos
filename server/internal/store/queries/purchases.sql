@@ -19,10 +19,25 @@ INSERT INTO purchases (id, outlet_id, type, number, supplier_invoice_no, supplie
 VALUES ($1, $2, 'purchase', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 RETURNING *;
 
+-- name: InsertPurchaseReturn :one
+-- Retur tidak punya hutang sendiri: paid_amount 0 dan payment_status 'paid' (tidak masuk daftar hutang).
+INSERT INTO purchases (id, outlet_id, type, number, supplier_invoice_no, supplier_id, ref_purchase_id, occurred_at, subtotal,
+                       total, paid_amount, payment_status, notes, created_by)
+VALUES ($1, $2, 'return', $3, $4, $5, $6, $7, $8, $8, 0, 'paid', $9, $10)
+RETURNING *;
+
 -- name: InsertPurchaseLine :exec
 INSERT INTO purchase_lines (id, purchase_id, line_no, item_id, unit_id, qty, conversion, qty_base, price, discount_pct,
-                            tax, total, batch_no, expiry_date)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
+                            tax, total, batch_no, expiry_date, ref_line_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
+
+-- name: SumReturnedByLine :many
+-- Qty dan nilai yang sudah diretur per baris faktur asal (hanya retur yang masih berlaku).
+SELECT l.ref_line_id, sum(l.qty_base)::numeric AS qty_base, sum(l.total)::numeric AS total
+FROM purchase_lines l JOIN purchases p ON p.id = l.purchase_id
+WHERE p.ref_purchase_id = $1 AND p.type = 'return' AND p.status = 'posted' AND p.deleted_at IS NULL
+  AND l.deleted_at IS NULL AND l.ref_line_id IS NOT NULL
+GROUP BY l.ref_line_id;
 
 -- name: SetPurchaseVoid :one
 UPDATE purchases SET status = 'void' WHERE id = $1 RETURNING *;
@@ -31,7 +46,7 @@ UPDATE purchases SET status = 'void' WHERE id = $1 RETURNING *;
 -- Faktur PBF yang sama (pemasok + nomor, tanpa peka huruf besar) yang masih berlaku.
 SELECT id FROM purchases
 WHERE outlet_id = $1 AND supplier_id = $2 AND lower(supplier_invoice_no) = lower($3)
-  AND status = 'posted' AND deleted_at IS NULL
+  AND type = 'purchase' AND status = 'posted' AND deleted_at IS NULL
 LIMIT 1;
 
 -- name: ListPurchases :many

@@ -10,6 +10,7 @@ import (
 // price per satuan baris (unit_id); HPP batch = price x (1 - discount_pct/100) / conversion, per satuan dasar.
 type PurchaseLineInput struct {
 	ID          *uuid.UUID `json:"id"`
+	RefLineID   *uuid.UUID `json:"ref_line_id"` // hanya retur: baris faktur asal
 	ItemID      uuid.UUID  `json:"item_id"`
 	UnitID      uuid.UUID  `json:"unit_id"`
 	Qty         Qty        `json:"qty"`
@@ -27,6 +28,8 @@ type PurchaseLineInput struct {
 // dibuat server.
 type PurchaseCreateRequest struct {
 	ID                uuid.UUID           `json:"id"`
+	Type              string              `json:"type"`            // "purchase" (default) atau "return"
+	RefPurchaseID     *uuid.UUID          `json:"ref_purchase_id"` // wajib untuk retur
 	OutletID          uuid.UUID           `json:"outlet_id"`
 	SupplierID        uuid.UUID           `json:"supplier_id"`
 	SupplierInvoiceNo *string             `json:"supplier_invoice_no"`
@@ -45,6 +48,7 @@ type PurchaseCreateRequest struct {
 // PurchaseLine adalah baris faktur di respons; batch_id = batch stok yang dibuatnya.
 type PurchaseLine struct {
 	ID          uuid.UUID  `json:"id"`
+	RefLineID   *uuid.UUID `json:"ref_line_id"`
 	LineNo      int32      `json:"line_no"`
 	ItemID      uuid.UUID  `json:"item_id"`
 	UnitID      uuid.UUID  `json:"unit_id"`

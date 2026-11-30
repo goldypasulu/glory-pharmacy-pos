@@ -831,6 +831,7 @@ type PurchaseLine struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 	DeletedAt   *time.Time      `json:"deleted_at"`
+	RefLineID   uuid.NullUUID   `json:"ref_line_id"`
 }
 
 type Sale struct {

@@ -96,6 +96,8 @@ Jangan menambah atau mengganti dependensi di luar daftar ini tanpa bertanya dulu
   Penjualan tidak pernah ditolak karena stok kurang.
 - **HPP pembelian:** `unit_cost` batch = harga x (1 - diskon%) / konversi per satuan dasar (4 desimal, tanpa pajak);
   `items.last_cost` mengikuti pembelian terbaru menurut tanggal.
+  Retur pembelian mengeluarkan stok dari batch faktur asal pada biaya batch itu (mutasi `purchase_return`); tidak menyentuh
+  defisit maupun `last_cost`.
 - **Pelunasan defisit:** saat batch baru masuk (pembelian, opname plus, transfer masuk), alokasikan defisit tertua
   dulu ke batch itu. Isi `batch_id`, perbarui `unit_cost`, `sale_lines.cogs`, `sales.cogs_total`, dan matikan
   `cogs_provisional` bila barisnya sudah tertutup penuh.

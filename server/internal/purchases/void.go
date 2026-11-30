@@ -22,7 +22,7 @@ import (
 // last_cost dikembalikan ke biaya batch terbaru yang tersisa (hanya bila last_cost saat ini = biaya faktur ini), dan alasan
 // serta pelaku dicatat di audit_logs.
 //
-// Ditolak (422): purchase_already_void, purchase_has_payments (paid_amount > 0), batch_in_use (ada mutasi lain pada batch:
+// Ditolak (422): return_not_voidable (dokumen retur), purchase_already_void, purchase_has_payments (paid_amount > 0), batch_in_use (ada mutasi lain pada batch:
 // terjual, diretur, dihitung opname, atau dipakai melunasi defisit).
 func (s *Service) Void(ctx context.Context, actor auth.Principal, id uuid.UUID, reason string) (api.Purchase, error) {
 	reason = strings.TrimSpace(reason)
@@ -68,6 +68,8 @@ func (s *Service) Void(ctx context.Context, actor auth.Principal, id uuid.UUID, 
 			return apperr.BusinessRule("purchase_already_void", "Faktur sudah di-void")
 		case p.Status != store.DocStatusPosted:
 			return apperr.BusinessRule("purchase_not_posted", "Hanya faktur yang sudah diposting yang bisa di-void")
+		case p.Type == store.PurchaseTypeReturn:
+			return apperr.BusinessRule("return_not_voidable", "Dokumen retur tidak bisa di-void")
 		case p.PaidAmount.IsPositive():
 			return apperr.BusinessRule("purchase_has_payments", "Faktur ini sudah dibayar sebagian, tidak bisa di-void")
 		}

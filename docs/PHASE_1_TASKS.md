@@ -210,7 +210,7 @@ di checklist instalasi). Nomor nota baru dimulai dari 00001 per stasiun per bula
 `SettleDeficits` untuk outlet dan barang itu (update mutasi defisit, `sale_lines.cogs`, `sales.cogs_total`,
 `cogs_provisional`). `payment_status` dari `paid_amount`. Void pembelian hanya bila semua batch-nya belum terpakai.
 Endpoint Purchases di kontrak.
-Keputusan lingkup: tanpa retur pembelian; diskon/pajak/biaya tingkat faktur tidak dialokasikan ke batch (seperti iAbu); faktur PBF
+Keputusan lingkup: retur pembelian ikut dibangun (`type = return`, migrasi 00004), meski data iAbu tidak punya satu pun; diskon/pajak/biaya tingkat faktur tidak dialokasikan ke batch (seperti iAbu); faktur PBF
 yang sama (pemasok + nomor) ditolak; urutan kunci diubah menjadi nomor -> kunci barang -> baris dokumen asal -> batch (lihat
 CLAUDE.md), karena pelunasan defisit mengubah baris nota lama setelah memegang kunci barang.
 
@@ -221,6 +221,8 @@ CLAUDE.md), karena pelunasan defisit mengubah baris nota lama setelah memegang k
 - [x] `last_cost` terhitung benar untuk satuan BOX isi 10 dengan diskon persen.
 - [x] ED kosong ditolak saat setting aktif.
 - [x] Void ditolak bila batch sudah terpakai, berhasil bila belum.
+- [x] Retur pembelian: stok keluar dari batch asal pada biayanya, retur parsial berulang, batas qty/nilai kumulatif, ditolak bila batch
+      sudah terjual (`batch_insufficient`), tidak bisa di-void, menahan void faktur asal; tes validasi, peran, replay, dan balapan vs penjualan.
 - [x] Invarian stok tetap benar setelah semua skenario.
 - [x] Tes: faktur ganda (id sama isi sama = 200, isi berbeda = 409, serentak = satu faktur), validasi lengkap, setting ED per outlet,
       pelunasan defisit bahan racikan, retur atas baris yang sudah dilunasi, peran (O,A,P / detail + S / void O,A).

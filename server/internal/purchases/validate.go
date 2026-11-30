@@ -84,9 +84,10 @@ func parseDate(v *vd, field string, s *string) *time.Time {
 
 // doc adalah permintaan yang sudah divalidasi dan dinormalkan.
 type doc struct {
-	req     api.PurchaseCreateRequest
-	dueDate *time.Time
-	lines   []line
+	req      api.PurchaseCreateRequest
+	dueDate  *time.Time
+	lines    []line
+	isReturn bool
 }
 
 type line struct {
@@ -105,6 +106,21 @@ func netPrice(price, pct decimal.Decimal) decimal.Decimal {
 func validateStatic(req api.PurchaseCreateRequest, now time.Time) (*doc, error) {
 	var v vd
 	d := &doc{req: req}
+	switch req.Type {
+	case "", "purchase":
+		d.req.Type = "purchase"
+	case "return":
+		d.isReturn = true
+	default:
+		v.add("type", "invalid_value", "purchase|return")
+	}
+	if d.isReturn {
+		if req.RefPurchaseID == nil || *req.RefPurchaseID == uuid.Nil {
+			v.add("ref_purchase_id", "required", "faktur yang diretur")
+		}
+	} else if req.RefPurchaseID != nil {
+		v.add("ref_purchase_id", "not_allowed", "hanya untuk type return")
+	}
 	if req.ID == uuid.Nil {
 		v.add("id", "required", "UUIDv7 dari klien")
 	}
@@ -131,6 +147,7 @@ func validateStatic(req api.PurchaseCreateRequest, now time.Time) (*doc, error) 
 		v.add("lines", "too_many", fmt.Sprintf("<= %d baris", maxLines))
 	}
 	sum := decimal.Zero
+	seenRef := map[uuid.UUID]bool{}
 	for i, l := range req.Lines {
 		f := func(n string) string { return fmt.Sprintf("lines[%d].%s", i, n) }
 		ln := line{in: l}
@@ -170,7 +187,40 @@ func validateStatic(req api.PurchaseCreateRequest, now time.Time) (*doc, error) 
 		sum = sum.Add(l.Total.Decimal)
 		ln.batchNo = v.text(f("batch_no"), l.BatchNo, 100)
 		ln.expiry = parseDate(&v, f("expiry_date"), l.ExpiryDate)
+		if d.isReturn {
+			switch {
+			case l.RefLineID == nil || *l.RefLineID == uuid.Nil:
+				v.add(f("ref_line_id"), "required", "baris faktur asal")
+			case seenRef[*l.RefLineID]:
+				v.add(f("ref_line_id"), "duplicate", "satu baris retur per baris asal")
+			default:
+				seenRef[*l.RefLineID] = true
+			}
+			if ln.batchNo != nil {
+				v.add(f("batch_no"), "not_allowed", "diambil dari faktur asal")
+			}
+			if ln.expiry != nil {
+				v.add(f("expiry_date"), "not_allowed", "diambil dari faktur asal")
+			}
+		} else if l.RefLineID != nil {
+			v.add(f("ref_line_id"), "not_allowed", "hanya untuk type return")
+		}
 		d.lines = append(d.lines, ln)
+	}
+	if d.isReturn {
+		// Retur tidak punya hutang sendiri dan tidak membawa biaya tingkat faktur; pengurangan hutang faktur asal
+		// diurus modul hutang (Fase 3).
+		for _, f := range []struct {
+			name string
+			v    decimal.Decimal
+		}{{"discount", req.Discount.Decimal}, {"tax", req.Tax.Decimal}, {"other_cost", req.OtherCost.Decimal}, {"paid_amount", req.PaidAmount.Decimal}} {
+			if !f.v.IsZero() {
+				v.add(f.name, "must_be_zero", "0 untuk retur")
+			}
+		}
+		if req.DueDate != nil {
+			v.add("due_date", "not_allowed", "retur tidak punya jatuh tempo")
+		}
 	}
 
 	v.money("discount", req.Discount.Decimal)
@@ -199,13 +249,14 @@ func validateStatic(req api.PurchaseCreateRequest, now time.Time) (*doc, error) 
 
 type canonLine struct {
 	LineNo                    int32
-	ItemID, UnitID            uuid.UUID
+	ItemID, UnitID, RefLine   uuid.UUID
 	Qty, Conv, QB, Price, Pct string
 	Tax, Total, Batch, Expiry string
 }
 
 type canon struct {
-	OutletID, SupplierID                        uuid.UUID
+	OutletID, SupplierID, RefPurchase           uuid.UUID
+	Type                                        string
 	Invoice, Notes, Due                         string
 	At                                          int64
 	Subtotal, Discount, Tax, Other, Total, Paid string
@@ -226,18 +277,25 @@ func (c canon) json() string {
 
 func canonOfRequest(d *doc) string {
 	r := d.req
-	c := canon{OutletID: r.OutletID, SupplierID: r.SupplierID, Invoice: sv(r.SupplierInvoiceNo), Notes: sv(r.Notes), At: r.OccurredAt.UnixMicro(),
+	c := canon{OutletID: r.OutletID, SupplierID: r.SupplierID, Type: d.req.Type, Invoice: sv(r.SupplierInvoiceNo), Notes: sv(r.Notes), At: r.OccurredAt.UnixMicro(),
 		Subtotal: r.Subtotal.StringFixed(2), Discount: r.Discount.StringFixed(2), Tax: r.Tax.StringFixed(2), Other: r.OtherCost.StringFixed(2),
 		Total: r.Total.StringFixed(2), Paid: r.PaidAmount.StringFixed(2)}
 	if d.dueDate != nil {
 		c.Due = d.dueDate.Format("2006-01-02")
+	}
+	if r.RefPurchaseID != nil {
+		c.RefPurchase = *r.RefPurchaseID
 	}
 	for i, l := range d.lines {
 		exp := ""
 		if l.expiry != nil {
 			exp = l.expiry.Format("2006-01-02")
 		}
-		c.Lines = append(c.Lines, canonLine{LineNo: int32(i + 1), ItemID: l.in.ItemID, UnitID: l.in.UnitID, Qty: l.in.Qty.StringFixed(3),
+		var ref uuid.UUID
+		if l.in.RefLineID != nil {
+			ref = *l.in.RefLineID
+		}
+		c.Lines = append(c.Lines, canonLine{LineNo: int32(i + 1), ItemID: l.in.ItemID, UnitID: l.in.UnitID, RefLine: ref, Qty: l.in.Qty.StringFixed(3),
 			Conv: l.in.Conversion.StringFixed(3), QB: l.in.QtyBase.StringFixed(3), Price: l.in.Price.StringFixed(4), Pct: l.in.DiscountPct.StringFixed(4),
 			Tax: l.in.Tax.StringFixed(2), Total: l.in.Total.StringFixed(2), Batch: sv(l.batchNo), Expiry: exp})
 	}
@@ -247,7 +305,7 @@ func canonOfRequest(d *doc) string {
 // canonOfPurchase membentuk kanonik nota tersimpan. Jatuh tempo hanya dibandingkan bila permintaan menyebutnya
 // (bila kosong, server menurunkannya dari termin pemasok).
 func canonOfPurchase(p api.Purchase, withDue bool) string {
-	c := canon{OutletID: p.OutletID, Invoice: sv(p.SupplierInvoiceNo), Notes: sv(p.Notes), At: p.OccurredAt.UnixMicro(),
+	c := canon{OutletID: p.OutletID, Type: p.Type, Invoice: sv(p.SupplierInvoiceNo), Notes: sv(p.Notes), At: p.OccurredAt.UnixMicro(),
 		Subtotal: p.Subtotal.StringFixed(2), Discount: p.Discount.StringFixed(2), Tax: p.Tax.StringFixed(2), Other: p.OtherCost.StringFixed(2),
 		Total: p.Total.StringFixed(2), Paid: p.PaidAmount.StringFixed(2)}
 	if p.SupplierID != nil {
@@ -256,10 +314,21 @@ func canonOfPurchase(p api.Purchase, withDue bool) string {
 	if withDue {
 		c.Due = sv(p.DueDate)
 	}
+	if p.RefPurchaseID != nil {
+		c.RefPurchase = *p.RefPurchaseID
+	}
 	for _, l := range p.Lines {
-		c.Lines = append(c.Lines, canonLine{LineNo: l.LineNo, ItemID: l.ItemID, UnitID: l.UnitID, Qty: l.Qty.StringFixed(3), Conv: l.Conversion.StringFixed(3),
+		var ref uuid.UUID
+		if l.RefLineID != nil {
+			ref = *l.RefLineID
+		}
+		batch, exp := sv(l.BatchNo), sv(l.ExpiryDate)
+		if p.Type == "return" { // diisi server dari faktur asal; bukan bagian permintaan
+			batch, exp = "", ""
+		}
+		c.Lines = append(c.Lines, canonLine{LineNo: l.LineNo, ItemID: l.ItemID, UnitID: l.UnitID, RefLine: ref, Qty: l.Qty.StringFixed(3), Conv: l.Conversion.StringFixed(3),
 			QB: l.QtyBase.StringFixed(3), Price: l.Price.StringFixed(4), Pct: l.DiscountPct.StringFixed(4), Tax: l.Tax.StringFixed(2),
-			Total: l.Total.StringFixed(2), Batch: sv(l.BatchNo), Expiry: sv(l.ExpiryDate)})
+			Total: l.Total.StringFixed(2), Batch: batch, Expiry: exp})
 	}
 	return c.json()
 }

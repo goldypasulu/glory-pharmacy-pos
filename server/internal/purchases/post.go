@@ -20,8 +20,11 @@ import (
 	"glorypos/shared/numbering"
 )
 
-// docPrefix adalah bagian "stasiun" pada nomor faktur pembelian: UTM-BL-2611-00001.
-const docPrefix = "BL"
+// Bagian "stasiun" pada nomor dokumen pembelian: faktur UTM-BL-2611-00001, retur UTM-BR-2611-00001.
+const (
+	docPrefix       = "BL"
+	returnDocPrefix = "BR"
+)
 
 type errReplay struct{ existing api.Purchase }
 
@@ -132,11 +135,15 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 
 	// Nomor dulu (kunci baris doc_sequences), baru kunci barang: urutan yang sama di semua dokumen.
 	local := req.OccurredAt.In(loc)
-	seq, err := q.NextDocNumber(ctx, store.NextDocNumberParams{OutletID: req.OutletID, Prefix: docPrefix, Period: local.Format("0601")})
+	prefix := docPrefix
+	if d.isReturn {
+		prefix = returnDocPrefix
+	}
+	seq, err := q.NextDocNumber(ctx, store.NextDocNumberParams{OutletID: req.OutletID, Prefix: prefix, Period: local.Format("0601")})
 	if err != nil {
 		return api.Purchase{}, fmt.Errorf("nomor dokumen: %w", err)
 	}
-	number, err := numbering.Format(outlet.Code, docPrefix, local.Year()%100, int(local.Month()), int(seq))
+	number, err := numbering.Format(outlet.Code, prefix, local.Year()%100, int(local.Month()), int(seq))
 	if err != nil {
 		return api.Purchase{}, fmt.Errorf("nomor dokumen: %w", err)
 	}
@@ -148,6 +155,10 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 		return api.Purchase{}, errReplay{existing: ex}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return api.Purchase{}, fmt.Errorf("cek faktur: %w", err)
+	}
+
+	if d.isReturn {
+		return s.postReturnTx(ctx, q, actor, d, number)
 	}
 
 	// ---- validasi terhadap data ----
@@ -262,7 +273,7 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 		if err := q.InsertPurchaseLine(ctx, store.InsertPurchaseLineParams{
 			ID: lineID, PurchaseID: row.ID, LineNo: int32(i + 1), ItemID: l.in.ItemID, UnitID: l.in.UnitID, Qty: l.in.Qty.Decimal,
 			Conversion: l.in.Conversion.Decimal, QtyBase: l.in.QtyBase.Decimal, Price: l.in.Price.Decimal, DiscountPct: l.in.DiscountPct.Decimal,
-			Tax: l.in.Tax.Decimal, Total: l.in.Total.Decimal, BatchNo: txt(l.batchNo), ExpiryDate: date(l.expiry),
+			Tax: l.in.Tax.Decimal, Total: l.in.Total.Decimal, BatchNo: txt(l.batchNo), ExpiryDate: date(l.expiry), RefLineID: uuid.NullUUID{},
 		}); err != nil {
 			return api.Purchase{}, fmt.Errorf("simpan baris faktur: %w", err)
 		}

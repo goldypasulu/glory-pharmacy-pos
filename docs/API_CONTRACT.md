@@ -284,5 +284,20 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
   ke biaya batch terbaru yang tersisa (hanya bila nilainya masih dari faktur ini), alasan dan pelaku masuk `audit_logs`.
   `422`: `purchase_already_void`, `purchase_has_payments` (`paid_amount > 0`), `batch_in_use` (ada mutasi lain pada batch:
   terjual, diretur, melunasi defisit; penjualan yang sudah di-void tidak dihitung).
-- **Belum ada:** retur pembelian (`type = return`) dan pembayaran hutang (Fase 3).
+- **Retur pembelian** (`POST /purchases` dengan `type = return`; barang dikembalikan ke PBF): `ref_purchase_id` = faktur
+  `purchase` yang masih `posted` di outlet yang sama dengan pemasok yang sama; tiap baris wajib `ref_line_id` (satu baris retur
+  per baris asal), dan `item_id`, `unit_id`, `conversion`, `price`, `discount_pct` harus sama dengan baris asal
+  (`item_mismatch`, `unit_mismatch`, `conversion_mismatch`, `price_mismatch`, `discount_mismatch`; `400`). `batch_no` dan
+  `expiry_date` tidak dikirim (diambil dari faktur asal). `discount`, `tax`, `other_cost`, `paid_amount` header wajib 0
+  (`must_be_zero`) dan `due_date` tidak boleh ada. `supplier_invoice_no` boleh diisi (nomor nota retur dari PBF) dan tidak
+  dicek ganda. Nomor `{OUTLET}-BR-{YYMM}-{urut}`, urutan terpisah dari faktur.
+  - **Efek stok:** satu mutasi `purchase_return` per baris (qty negatif, `unit_cost` = biaya batch asal) dan `qty_remaining`
+    batch asal berkurang. Defisit dan `items.last_cost` tidak berubah.
+  - **Aturan bisnis (`422`):** `return_exceeds_purchased` (qty kumulatif melebihi qty asal), `credit_exceeds_purchased` (nilai
+    kumulatif melebihi `total` baris asal), `batch_insufficient` (sisa batch asal kurang karena sudah terjual: hanya sisa yang
+    ada yang bisa diretur), `ref_purchase_not_returnable` (faktur asal void atau berupa dokumen retur).
+  - **Hutang:** retur tidak punya hutang sendiri (`paid_amount = 0`, `payment_status = paid`) dan tidak mengubah hutang faktur
+    asal; pengurangan hutang diurus modul hutang (Fase 3). Dokumen retur tidak bisa di-void (`return_not_voidable`); faktur
+    yang sudah punya retur tidak bisa di-void (`batch_in_use`).
+- **Belum ada:** pembayaran hutang (Fase 3).
 

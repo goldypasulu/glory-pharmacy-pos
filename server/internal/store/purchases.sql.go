@@ -49,7 +49,7 @@ func (q *Queries) CountOtherBatchMovements(ctx context.Context, arg CountOtherBa
 const findSupplierInvoice = `-- name: FindSupplierInvoice :one
 SELECT id FROM purchases
 WHERE outlet_id = $1 AND supplier_id = $2 AND lower(supplier_invoice_no) = lower($3)
-  AND status = 'posted' AND deleted_at IS NULL
+  AND type = 'purchase' AND status = 'posted' AND deleted_at IS NULL
 LIMIT 1
 `
 
@@ -290,8 +290,8 @@ func (q *Queries) InsertPurchase(ctx context.Context, arg InsertPurchaseParams) 
 
 const insertPurchaseLine = `-- name: InsertPurchaseLine :exec
 INSERT INTO purchase_lines (id, purchase_id, line_no, item_id, unit_id, qty, conversion, qty_base, price, discount_pct,
-                            tax, total, batch_no, expiry_date)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                            tax, total, batch_no, expiry_date, ref_line_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 `
 
 type InsertPurchaseLineParams struct {
@@ -309,6 +309,7 @@ type InsertPurchaseLineParams struct {
 	Total       decimal.Decimal `json:"total"`
 	BatchNo     pgtype.Text     `json:"batch_no"`
 	ExpiryDate  pgtype.Date     `json:"expiry_date"`
+	RefLineID   uuid.NullUUID   `json:"ref_line_id"`
 }
 
 func (q *Queries) InsertPurchaseLine(ctx context.Context, arg InsertPurchaseLineParams) error {
@@ -327,8 +328,73 @@ func (q *Queries) InsertPurchaseLine(ctx context.Context, arg InsertPurchaseLine
 		arg.Total,
 		arg.BatchNo,
 		arg.ExpiryDate,
+		arg.RefLineID,
 	)
 	return err
+}
+
+const insertPurchaseReturn = `-- name: InsertPurchaseReturn :one
+INSERT INTO purchases (id, outlet_id, type, number, supplier_invoice_no, supplier_id, ref_purchase_id, occurred_at, subtotal,
+                       total, paid_amount, payment_status, notes, created_by)
+VALUES ($1, $2, 'return', $3, $4, $5, $6, $7, $8, $8, 0, 'paid', $9, $10)
+RETURNING id, outlet_id, device_id, type, number, supplier_invoice_no, supplier_id, ref_purchase_id, occurred_at, due_date, subtotal, discount, tax, other_cost, total, paid_amount, payment_status, status, notes, created_by, legacy_ref, created_at, updated_at, deleted_at
+`
+
+type InsertPurchaseReturnParams struct {
+	ID                uuid.UUID       `json:"id"`
+	OutletID          uuid.UUID       `json:"outlet_id"`
+	Number            string          `json:"number"`
+	SupplierInvoiceNo pgtype.Text     `json:"supplier_invoice_no"`
+	SupplierID        uuid.NullUUID   `json:"supplier_id"`
+	RefPurchaseID     uuid.NullUUID   `json:"ref_purchase_id"`
+	OccurredAt        time.Time       `json:"occurred_at"`
+	Subtotal          decimal.Decimal `json:"subtotal"`
+	Notes             pgtype.Text     `json:"notes"`
+	CreatedBy         uuid.NullUUID   `json:"created_by"`
+}
+
+// Retur tidak punya hutang sendiri: paid_amount 0 dan payment_status 'paid' (tidak masuk daftar hutang).
+func (q *Queries) InsertPurchaseReturn(ctx context.Context, arg InsertPurchaseReturnParams) (Purchase, error) {
+	row := q.db.QueryRow(ctx, insertPurchaseReturn,
+		arg.ID,
+		arg.OutletID,
+		arg.Number,
+		arg.SupplierInvoiceNo,
+		arg.SupplierID,
+		arg.RefPurchaseID,
+		arg.OccurredAt,
+		arg.Subtotal,
+		arg.Notes,
+		arg.CreatedBy,
+	)
+	var i Purchase
+	err := row.Scan(
+		&i.ID,
+		&i.OutletID,
+		&i.DeviceID,
+		&i.Type,
+		&i.Number,
+		&i.SupplierInvoiceNo,
+		&i.SupplierID,
+		&i.RefPurchaseID,
+		&i.OccurredAt,
+		&i.DueDate,
+		&i.Subtotal,
+		&i.Discount,
+		&i.Tax,
+		&i.OtherCost,
+		&i.Total,
+		&i.PaidAmount,
+		&i.PaymentStatus,
+		&i.Status,
+		&i.Notes,
+		&i.CreatedBy,
+		&i.LegacyRef,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const insertStockBatch = `-- name: InsertStockBatch :exec
@@ -533,7 +599,7 @@ func (q *Queries) ListPurchaseLineBatches(ctx context.Context, purchaseID uuid.U
 }
 
 const listPurchaseLines = `-- name: ListPurchaseLines :many
-SELECT id, purchase_id, line_no, item_id, unit_id, qty, conversion, qty_base, price, discount_pct, tax, total, batch_no, expiry_date, legacy_ref, created_at, updated_at, deleted_at FROM purchase_lines WHERE purchase_id = $1 AND deleted_at IS NULL ORDER BY line_no, id
+SELECT id, purchase_id, line_no, item_id, unit_id, qty, conversion, qty_base, price, discount_pct, tax, total, batch_no, expiry_date, legacy_ref, created_at, updated_at, deleted_at, ref_line_id FROM purchase_lines WHERE purchase_id = $1 AND deleted_at IS NULL ORDER BY line_no, id
 `
 
 func (q *Queries) ListPurchaseLines(ctx context.Context, purchaseID uuid.UUID) ([]PurchaseLine, error) {
@@ -564,6 +630,7 @@ func (q *Queries) ListPurchaseLines(ctx context.Context, purchaseID uuid.UUID) (
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.RefLineID,
 		); err != nil {
 			return nil, err
 		}
@@ -747,6 +814,41 @@ type SoftDeleteBatchPurchaseMovementsParams struct {
 func (q *Queries) SoftDeleteBatchPurchaseMovements(ctx context.Context, arg SoftDeleteBatchPurchaseMovementsParams) error {
 	_, err := q.db.Exec(ctx, softDeleteBatchPurchaseMovements, arg.BatchID, arg.RefID)
 	return err
+}
+
+const sumReturnedByLine = `-- name: SumReturnedByLine :many
+SELECT l.ref_line_id, sum(l.qty_base)::numeric AS qty_base, sum(l.total)::numeric AS total
+FROM purchase_lines l JOIN purchases p ON p.id = l.purchase_id
+WHERE p.ref_purchase_id = $1 AND p.type = 'return' AND p.status = 'posted' AND p.deleted_at IS NULL
+  AND l.deleted_at IS NULL AND l.ref_line_id IS NOT NULL
+GROUP BY l.ref_line_id
+`
+
+type SumReturnedByLineRow struct {
+	RefLineID uuid.NullUUID   `json:"ref_line_id"`
+	QtyBase   decimal.Decimal `json:"qty_base"`
+	Total     decimal.Decimal `json:"total"`
+}
+
+// Qty dan nilai yang sudah diretur per baris faktur asal (hanya retur yang masih berlaku).
+func (q *Queries) SumReturnedByLine(ctx context.Context, refPurchaseID uuid.NullUUID) ([]SumReturnedByLineRow, error) {
+	rows, err := q.db.Query(ctx, sumReturnedByLine, refPurchaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SumReturnedByLineRow{}
+	for rows.Next() {
+		var i SumReturnedByLineRow
+		if err := rows.Scan(&i.RefLineID, &i.QtyBase, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateSaleLineCogs = `-- name: UpdateSaleLineCogs :exec

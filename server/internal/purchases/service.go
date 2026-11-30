@@ -101,7 +101,7 @@ func loadPurchase(ctx context.Context, q *store.Queries, p store.Purchase) (api.
 		CreatedAt: p.CreatedAt.UTC(), UpdatedAt: p.UpdatedAt.UTC(), Lines: make([]api.PurchaseLine, len(lines)),
 	}
 	for i, l := range lines {
-		pl := api.PurchaseLine{ID: l.ID, LineNo: l.LineNo, ItemID: l.ItemID, UnitID: l.UnitID, Qty: api.Qty{Decimal: l.Qty},
+		pl := api.PurchaseLine{ID: l.ID, RefLineID: uuidPtr(l.RefLineID), LineNo: l.LineNo, ItemID: l.ItemID, UnitID: l.UnitID, Qty: api.Qty{Decimal: l.Qty},
 			Conversion: api.Qty{Decimal: l.Conversion}, QtyBase: api.Qty{Decimal: l.QtyBase}, Price: api.Cost{Decimal: l.Price},
 			DiscountPct: api.Pct{Decimal: l.DiscountPct}, Tax: api.Money{Decimal: l.Tax}, Total: api.Money{Decimal: l.Total},
 			BatchNo: strPtr(l.BatchNo), ExpiryDate: datePtr(l.ExpiryDate)}
