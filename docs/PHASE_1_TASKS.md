@@ -275,16 +275,21 @@ Catatan: minus yang tidak tertutup stok ditolak (`opname_exceeds_stock`), tidak 
   tabel baru, `ALTER SUBSCRIPTION ... REFRESH PUBLICATION`. `db/apply-migrations.sh` tidak berubah.
 - `deploy/docker-compose.dev.yml`: `wal_level=logical` agar replikasi bisa dites di mesin dev dan CI.
 
+Keputusan: publikasi = daftar tabel `public` kecuali `schema_migrations` (bukan `FOR ALL TABLES`): catatan versi migrasi yang
+sama bentrok di VPS apa pun urutannya (replikasi macet; dicoba di PostgreSQL dev), dan `publication-sync` ditambah untuk tabel baru.
+Script satu file `replication.sh`; baris `pg_hba.conf` dicetak, tidak diedit otomatis (instalasi Windows di Task 1.9).
+Tes "replica dimatikan" memakai `DISABLE` langganan (publisher dan subscriber satu cluster dev).
+
 **Kriteria**
-- [ ] Tes script (dua database di PostgreSQL dev): data hasil migrasi legacy di primary tersalin penuh ke replica
+- [x] Tes script (dua database di PostgreSQL dev): data hasil migrasi legacy di primary tersalin penuh ke replica
       (jumlah baris per tabel sama), lalu penjualan baru di primary muncul di replica.
-- [ ] Tes script: replica dimatikan, primary tetap menerima transaksi, replica dinyalakan lagi lalu menyusul tanpa
+- [x] Tes script: replica dimatikan, primary tetap menerima transaksi, replica dinyalakan lagi lalu menyusul tanpa
       langkah manual.
-- [ ] Tes script: migrasi menambah kolom dan tabel baru dengan urutan replica dulu, primary kemudian; replikasi tetap
+- [x] Tes script: migrasi menambah kolom dan tabel baru dengan urutan replica dulu, primary kemudian; replikasi tetap
       jalan dan tabel baru ikut tersalin.
-- [ ] Tes: semua tabel `public` punya primary key (syarat replikasi UPDATE/DELETE).
-- [ ] Tes: di mode replica, tulis ditolak `read_only_replica`, baca dan login berhasil.
-- [ ] Tes: `/replication/status` menunjukkan jeda yang masuk akal saat replikasi jalan dan saat terhenti.
+- [x] Tes: semua tabel `public` punya primary key (syarat replikasi UPDATE/DELETE).
+- [x] Tes: di mode replica, tulis ditolak `read_only_replica`, baca dan login berhasil.
+- [x] Tes: `/replication/status` menunjukkan jeda yang masuk akal saat replikasi jalan dan saat terhenti.
 
 ---
 

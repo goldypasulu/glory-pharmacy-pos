@@ -99,3 +99,29 @@ func insertUnit(ctx context.Context, q *store.Queries, name string, ret error) e
 	}
 	return ret
 }
+
+// Replikasi logis butuh primary key (atau replica identity) di setiap tabel yang dipublikasikan agar UPDATE dan DELETE
+// bisa disalin. Tabel baru tanpa primary key harus gagal di sini, bukan di PC apotek.
+func TestEveryPublicTableHasPrimaryKey(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	rows, err := db.Pool.Query(context.Background(), `
+		SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+		  AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary)
+		ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("tabel public.%s tidak punya primary key", name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -83,3 +83,19 @@ func TestDatabaseURL(t *testing.T) {
 		t.Fatalf("DatabaseURL = %q, %v", u, err)
 	}
 }
+
+func TestLoadMode(t *testing.T) {
+	base := map[string]string{"GLORYPOS_DATABASE_URL": "postgres://x", "GLORYPOS_JWT_SECRET": "rahasia"}
+	cfg, err := Load(envMap(base))
+	if err != nil || cfg.Mode != ModePrimary {
+		t.Fatalf("default: %v %v", cfg.Mode, err)
+	}
+	base["GLORYPOS_MODE"] = "Replica"
+	if cfg, err = Load(envMap(base)); err != nil || cfg.Mode != ModeReplica {
+		t.Fatalf("replica: %v %v", cfg.Mode, err)
+	}
+	base["GLORYPOS_MODE"] = "standby"
+	if _, err = Load(envMap(base)); err == nil || !strings.Contains(err.Error(), "GLORYPOS_MODE") {
+		t.Fatalf("mode salah harus ditolak: %v", err)
+	}
+}

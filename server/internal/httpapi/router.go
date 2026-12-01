@@ -15,6 +15,7 @@ import (
 	"glorypos/server/internal/master"
 	"glorypos/server/internal/opnames"
 	"glorypos/server/internal/purchases"
+	"glorypos/server/internal/replication"
 	"glorypos/server/internal/sales"
 	"glorypos/server/internal/stock"
 	"glorypos/shared/api"
@@ -29,13 +30,15 @@ type Pinger interface {
 type Deps struct {
 	Log            *slog.Logger
 	DB             Pinger
-	Auth           *auth.Service      // nil = hanya endpoint health (tes middleware)
-	Master         *master.Service    // nil = tanpa rute data master; butuh Auth untuk token
-	Sales          *sales.Service     // nil = tanpa rute nota
-	Stock          *stock.Reader      // nil = tanpa rute stok
-	Purchases      *purchases.Service // nil = tanpa rute pembelian
-	Opnames        *opnames.Service   // nil = tanpa rute opname
-	RequestTimeout time.Duration      // 0 = 30 detik
+	Auth           *auth.Service        // nil = hanya endpoint health (tes middleware)
+	Master         *master.Service      // nil = tanpa rute data master; butuh Auth untuk token
+	Sales          *sales.Service       // nil = tanpa rute nota
+	Stock          *stock.Reader        // nil = tanpa rute stok
+	Purchases      *purchases.Service   // nil = tanpa rute pembelian
+	Opnames        *opnames.Service     // nil = tanpa rute opname
+	ReadOnly       bool                 // mode replica: tulis ditolak (kecuali login/refresh/logout)
+	Replication    *replication.Service // GET /replication/status; hanya dipasang bila ReadOnly
+	RequestTimeout time.Duration        // 0 = 30 detik
 }
 
 // NewRouter membangun router chi lengkap dengan middleware standar.
@@ -58,6 +61,9 @@ func NewRouter(d Deps) *chi.Mux {
 	}
 	health(r)
 	r.Route("/api/v1", func(r chi.Router) {
+		if d.ReadOnly { // middleware harus dipasang sebelum rute mana pun
+			r.Use(readOnlyReplica)
+		}
 		health(r)
 		if d.Auth != nil {
 			mountAuth(r, d.Auth)
@@ -66,6 +72,9 @@ func NewRouter(d Deps) *chi.Mux {
 			}
 			if d.Purchases != nil {
 				mountPurchases(r, d.Purchases, d.Auth.Tokens())
+			}
+			if d.ReadOnly && d.Replication != nil {
+				mountReplication(r, d.Replication, d.Auth.Tokens())
 			}
 			if d.Opnames != nil {
 				mountOpnames(r, d.Opnames, d.Auth.Tokens())

@@ -136,7 +136,7 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | GET | `/opnames/{id}` | O,A,S,P | 1.7 | |
 | PUT | `/opnames/{id}/lines` | O,A,S,P,C | 1.7 | upsert baris hitung (id baris dari klien) |
 | POST | `/opnames/{id}/finalize` | O,A,S | 1.7 | buat mutasi opname, lunasi defisit bila ada; audit log |
-| GET | `/replication/status` | O,A | 1.8 | hanya mode replica: waktu data terakhir diterima + jeda |
+| GET | `/replication/status` | O,A | 1.8 | hanya mode replica (di primary 404): `{active, data_as_of, lag_seconds}` |
 | GET/POST/PATCH/DELETE | `/expenses` | O,A | 3.x | biaya operasional |
 | POST | `/debt-payments` | O,A | 3.x | `{kind, partner_id, paid_at, method, amount, allocations[]}` |
 | GET | `/reports/{name}?outlet_id=&from=&to=&format=json\|pdf\|xlsx` | O,A | 3.x | `sales-daily`, `profit-monthly`, `stock-expiry`, `low-stock`, `stock-card`, `opname`, `receivables` |
@@ -318,3 +318,12 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
   (stok sudah berkurang sejak dihitung sehingga selisih minus tidak tertutup; opname tidak membuat defisit, hitung ulang barisnya;
   seluruh finalisasi dibatalkan).
 - Opname draft tidak bisa dihapus dan baris tidak bisa dihapus (koreksi: hitung ulang barisnya). Tanggal kedaluwarsa baris plus opsional.
+
+## 11. Mode replica (Task 1.8)
+
+- `GLORYPOS_MODE=primary|replica` (default `primary`). Di `replica`, semua permintaan selain `GET`/`HEAD`/`OPTIONS` ditolak
+  `403 forbidden` dengan `details[0].issue = read_only_replica`, tanpa memeriksa token; pengecualian hanya
+  `POST /auth/login`, `/auth/refresh`, `/auth/logout` (token sesi ditulis lokal di VPS).
+- `GET /replication/status` (O,A; hanya di replica): `{"active": bool, "data_as_of": RFC3339|null, "lag_seconds": int|null}`.
+  `data_as_of` = waktu pesan terakhir dari PC apotek (keepalive ikut dihitung, jadi saat apotek sepi tetap segar);
+  `active = false` bila tidak ada langganan yang berjalan (PC apotek mati atau langganan belum dibuat).

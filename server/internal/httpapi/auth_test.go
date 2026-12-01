@@ -22,6 +22,7 @@ import (
 	"glorypos/server/internal/master"
 	"glorypos/server/internal/opnames"
 	"glorypos/server/internal/purchases"
+	"glorypos/server/internal/replication"
 	"glorypos/server/internal/sales"
 	"glorypos/server/internal/stock"
 	"glorypos/server/internal/testdb"
@@ -81,7 +82,10 @@ func (s *syncBuffer) String() string {
 }
 
 // newAuthEnv: database baru + satu outlet + satu user aktif per peran (username = nama peran).
-func newAuthEnv(t *testing.T) *authEnv {
+func newAuthEnv(t *testing.T) *authEnv { return newAuthEnvMode(t, false) }
+
+// newAuthEnvMode: readOnly = true menjalankan server dalam mode replica.
+func newAuthEnvMode(t *testing.T, readOnly bool) *authEnv {
 	t.Helper()
 	db := testdb.New(t)
 	clock := &fakeClock{t: time.Now().UTC()}
@@ -90,7 +94,8 @@ func newAuthEnv(t *testing.T) *authEnv {
 	svc := auth.NewService(db.Pool, auth.NewTokens("secret-tes-httpapi-minimal-32-byte", clock.Now), log, clock.Now)
 	srv := httptest.NewServer(NewRouter(Deps{Log: log, DB: db.Pool, Auth: svc, Master: master.NewService(db.Pool),
 		Sales: sales.NewService(db.Pool, log, nil), Stock: stock.NewReader(db.Pool),
-		Purchases: purchases.NewService(db.Pool, log, nil), Opnames: opnames.NewService(db.Pool, log, nil)}))
+		Purchases: purchases.NewService(db.Pool, log, nil), Opnames: opnames.NewService(db.Pool, log, nil),
+		ReadOnly: readOnly, Replication: replication.NewService(db.Pool, nil)}))
 	t.Cleanup(srv.Close)
 
 	e := &authEnv{t: t, db: db, srv: srv, clock: clock, outlet: uuid.Must(uuid.NewV7()), ids: map[string]uuid.UUID{}, logs: logs}

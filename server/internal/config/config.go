@@ -16,12 +16,21 @@ const (
 	EnvProd Env = "prod"
 )
 
+// Mode menentukan peran server dalam replikasi: primary menulis, replica baca-saja (salinan di VPS).
+type Mode string
+
+const (
+	ModePrimary Mode = "primary"
+	ModeReplica Mode = "replica"
+)
+
 // Config adalah konfigurasi server hasil Load.
 type Config struct {
 	DatabaseURL string     // GLORYPOS_DATABASE_URL (wajib)
 	HTTPAddr    string     // GLORYPOS_HTTP_ADDR, default ":8080"
 	JWTSecret   string     // GLORYPOS_JWT_SECRET (wajib)
 	Env         Env        // GLORYPOS_ENV: dev | prod, default dev
+	Mode        Mode       // GLORYPOS_MODE: primary | replica, default primary
 	LogLevel    slog.Level // GLORYPOS_LOG_LEVEL: debug | info | warn | error, default info
 }
 
@@ -47,6 +56,10 @@ func Load(getenv func(string) string) (Config, error) {
 		HTTPAddr:    get("GLORYPOS_HTTP_ADDR"),
 		JWTSecret:   get("GLORYPOS_JWT_SECRET"),
 		Env:         Env(strings.ToLower(get("GLORYPOS_ENV"))),
+		Mode:        Mode(strings.ToLower(get("GLORYPOS_MODE"))),
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = ModePrimary
 	}
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
@@ -64,6 +77,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Env != EnvDev && cfg.Env != EnvProd {
 		errs = append(errs, fmt.Errorf("GLORYPOS_ENV harus dev atau prod, bukan %q", cfg.Env))
+	}
+	if cfg.Mode != ModePrimary && cfg.Mode != ModeReplica {
+		errs = append(errs, fmt.Errorf("GLORYPOS_MODE harus primary atau replica, bukan %q", cfg.Mode))
 	}
 	if cfg.Env == EnvProd && cfg.JWTSecret != "" && len(cfg.JWTSecret) < MinJWTSecretLen {
 		errs = append(errs, fmt.Errorf("GLORYPOS_JWT_SECRET minimal %d byte di prod (buat dengan: openssl rand -base64 48)", MinJWTSecretLen))

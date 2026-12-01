@@ -25,6 +25,7 @@ import (
 	"glorypos/server/internal/master"
 	"glorypos/server/internal/opnames"
 	"glorypos/server/internal/purchases"
+	"glorypos/server/internal/replication"
 	"glorypos/server/internal/sales"
 	"glorypos/server/internal/stock"
 	"glorypos/server/internal/store"
@@ -134,14 +135,16 @@ func runServer(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpapi.NewRouter(httpapi.Deps{
-			Log:       log,
-			DB:        pool,
-			Auth:      auth.NewService(pool, auth.NewTokens(cfg.JWTSecret, nil), log, nil),
-			Master:    master.NewService(pool),
-			Sales:     sales.NewService(pool, log, nil),
-			Stock:     stock.NewReader(pool),
-			Purchases: purchases.NewService(pool, log, nil),
-			Opnames:   opnames.NewService(pool, log, nil),
+			Log:         log,
+			DB:          pool,
+			Auth:        auth.NewService(pool, auth.NewTokens(cfg.JWTSecret, nil), log, nil),
+			Master:      master.NewService(pool),
+			Sales:       sales.NewService(pool, log, nil),
+			Stock:       stock.NewReader(pool),
+			Purchases:   purchases.NewService(pool, log, nil),
+			Opnames:     opnames.NewService(pool, log, nil),
+			ReadOnly:    cfg.Mode == config.ModeReplica,
+			Replication: replication.NewService(pool, nil),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
@@ -152,7 +155,7 @@ func runServer(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("server mendengarkan", "addr", cfg.HTTPAddr, "env", string(cfg.Env))
+		log.Info("server mendengarkan", "addr", cfg.HTTPAddr, "env", string(cfg.Env), "mode", string(cfg.Mode))
 		errCh <- srv.ListenAndServe()
 	}()
 

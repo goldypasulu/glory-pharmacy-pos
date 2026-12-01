@@ -18,7 +18,7 @@ LEGACY_DB ?= glory_pos
 GLORYPOS_DATABASE_URL ?= postgres://postgres:postgres@localhost:55432/$(LEGACY_DB)?sslmode=disable
 GLORYPOS_JWT_SECRET   ?= dev-only-jangan-dipakai-di-produksi
 
-.PHONY: fmt vet sqlc test test-scripts test-db test-db-up test-db-down check run migrate-legacy reimport-legacy require-dump
+.PHONY: fmt vet sqlc test test-scripts test-replication test-db test-db-up test-db-down check run migrate-legacy reimport-legacy require-dump
 
 fmt:
 	gofmt -w $(GO_DIRS)
@@ -43,6 +43,11 @@ check:
 	cd server && sqlc diff
 	go test -race -count=1 $(GO_PKGS)
 	$(MAKE) --no-print-directory test-scripts
+	$(MAKE) --no-print-directory test-replication
+
+# Tes replikasi logis (dua database di PostgreSQL dev, butuh `make test-db`).
+test-replication:
+	$(PG_EXEC) /glorypos/replication/tests/replication.test.sh
 
 test-db-up:
 	$(COMPOSE_DEV) up -d --wait db

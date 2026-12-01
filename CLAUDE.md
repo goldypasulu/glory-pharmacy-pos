@@ -111,9 +111,11 @@ Jangan menambah atau mengganti dependensi di luar daftar ini tanpa bertanya dulu
 
 - **Satu tempat menulis:** PC apotek (`GLORYPOS_MODE=primary`). VPS (`GLORYPOS_MODE=replica`) hanya membaca; server
   menolak tulis di sana kecuali sesi login. Jangan menulis kode sync buatan sendiri; salinan ke VPS = logical
-  replication PostgreSQL (`FOR ALL TABLES`).
+  replication PostgreSQL. Publikasi = daftar tabel `public` kecuali `schema_migrations` (dibuat `deploy/replication/replication.sh`;
+  `FOR ALL TABLES` tidak dipakai karena `schema_migrations` bentrok di VPS apa pun urutan migrasinya).
 - **Setiap tabel wajib punya primary key** (syarat replikasi UPDATE/DELETE). Ada tesnya.
-- **Urutan migrasi skema:** VPS dulu, lalu PC apotek; tabel baru butuh `ALTER SUBSCRIPTION ... REFRESH PUBLICATION`.
+- **Urutan migrasi skema:** VPS dulu, lalu PC apotek; tabel baru butuh `replication.sh publication-sync` (PC apotek) lalu
+  `subscriber-refresh` (VPS). Lihat `deploy/README.md`.
   Migrasi tidak boleh bergantung pada data yang hanya ada di salah satu sisi.
 - Sisa rancangan sync lama di baseline (`sync_txid`, `rev`, `sync_watermark()`, `v_sync_users`, `sync_batches`,
   `devices.token_hash`/`last_pull_txid`) tidak dipakai. Jangan membangun fitur di atasnya; baseline tidak diedit.
