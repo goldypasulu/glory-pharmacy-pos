@@ -245,12 +245,17 @@ jadi aturan ED wajib hanya berlaku untuk pembelian baru.
 (`unit_cost = last_cost`, `expiry_date` dari baris) lalu `SettleDeficits`; minus -> `AllocateOut` tipe `opname_out`
 (kalau baris menyebut `batch_id`, potong batch itu). Opname final tidak bisa diubah. Audit log.
 
+Catatan: minus yang tidak tertutup stok ditolak (`opname_exceeds_stock`), tidak menjadi defisit; ditambah `GET /opnames`
+(daftar) agar penghitung bisa menemukan draft. Kontrak lengkap di API_CONTRACT bagian 10.
+
 **Kriteria**
-- [ ] Opname plus, minus, dan nol; nilai `diff_value` = selisih x biaya.
-- [ ] Penjualan terjadi setelah `counted_at` tapi sebelum finalisasi: hasil akhir tetap benar.
-- [ ] Opname plus melunasi defisit yang ada.
-- [ ] Finalisasi kedua = 422 `opname_already_finalized`; edit baris setelah final ditolak.
-- [ ] `v_profit_monthly.stock_adjustment` bulan itu sama dengan total `diff_value`.
+- [x] Opname plus, minus, dan nol; nilai `diff_value` = selisih x biaya.
+- [x] Penjualan terjadi setelah `counted_at` tapi sebelum finalisasi: hasil akhir tetap benar.
+- [x] Opname plus melunasi defisit yang ada.
+- [x] Finalisasi kedua = 422 `opname_already_finalized`; edit baris setelah final ditolak.
+- [x] `v_profit_monthly.stock_adjustment` bulan itu sama dengan total `diff_value`.
+- [x] Tes balapan finalisasi vs penjualan. Mutasi: tanpa `SettleDeficits` dan tanpa cek stok kurang, tes gagal; tanpa
+      `LockItems` tes tetap lolos (kebenaran jumlah dijaga kunci batch dan CHECK).
 
 ---
 

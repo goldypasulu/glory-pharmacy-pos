@@ -1,4 +1,4 @@
-package purchases
+package stock
 
 import (
 	"cmp"
@@ -10,21 +10,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
-	"glorypos/server/internal/stock"
 	"glorypos/server/internal/store"
 	"glorypos/shared/inventory"
 	"glorypos/shared/money"
 )
 
-// cogsDeltas mengumpulkan perubahan HPP baris jual akibat pelunasan defisit selama satu faktur.
-type cogsDeltas map[uuid.UUID]*lineDelta // per sale_line
+// CogsDeltas mengumpulkan perubahan HPP baris jual akibat pelunasan defisit selama satu faktur.
+type CogsDeltas map[uuid.UUID]*lineDelta // per sale_line
 
 type lineDelta struct {
 	saleID uuid.UUID
 	delta  decimal.Decimal // selisih tepat (biaya batch - biaya sementara) x qty, belum dibulatkan
 }
 
-func (c cogsDeltas) add(lineID, saleID uuid.UUID, d decimal.Decimal) {
+func (c CogsDeltas) add(lineID, saleID uuid.UUID, d decimal.Decimal) {
 	if ld, ok := c[lineID]; ok {
 		ld.delta = ld.delta.Add(d)
 		return
@@ -32,10 +31,10 @@ func (c cogsDeltas) add(lineID, saleID uuid.UUID, d decimal.Decimal) {
 	c[lineID] = &lineDelta{saleID: saleID, delta: d}
 }
 
-// settleDeficits mengalokasikan batch baru ke defisit tertua barang itu (inventory.SettleDeficits). Mutasi defisit yang
+// SettleDeficits mengalokasikan batch baru ke defisit tertua barang itu (inventory.SettleDeficits). Mutasi defisit yang
 // tertutup penuh diberi batch_id dan biaya batch; yang tertutup sebagian dipecah (sisanya tetap defisit). qty_remaining
 // batch berkurang sebesar yang dilunasi. Pengaruhnya ke HPP baris jual dicatat di cogs untuk diterapkan sekali di akhir.
-func settleDeficits(ctx context.Context, q *store.Queries, outlet, item, batch uuid.UUID, cost, qtyIn decimal.Decimal, at time.Time, cogs cogsDeltas) error {
+func SettleDeficits(ctx context.Context, q *store.Queries, outlet, item, batch uuid.UUID, cost, qtyIn decimal.Decimal, at time.Time, cogs CogsDeltas) error {
 	defs, err := q.ListItemDeficits(ctx, store.ListItemDeficitsParams{OutletID: outlet, ItemID: item})
 	if err != nil {
 		return fmt.Errorf("daftar defisit: %w", err)
@@ -54,7 +53,7 @@ func settleDeficits(ctx context.Context, q *store.Queries, outlet, item, batch u
 	for _, st := range settled {
 		d := byID[st.DeficitID]
 		if st.Qty.Equal(d.QtyBase.Neg()) { // tertutup penuh: mutasi yang sama sekarang menunjuk batch
-			if err := q.SettleDeficitMovement(ctx, store.SettleDeficitMovementParams{ID: d.ID, BatchID: nn(batch), UnitCost: cost}); err != nil {
+			if err := q.SettleDeficitMovement(ctx, store.SettleDeficitMovementParams{ID: d.ID, BatchID: nnUUID(batch), UnitCost: cost}); err != nil {
 				return fmt.Errorf("lunasi defisit: %w", err)
 			}
 		} else { // sebagian: kurangi defisitnya, dan catat bagian yang lunas sebagai mutasi baru pada batch
@@ -66,7 +65,7 @@ func settleDeficits(ctx context.Context, q *store.Queries, outlet, item, batch u
 				return fmt.Errorf("uuid: %w", err)
 			}
 			if err := q.InsertStockMovement(ctx, store.InsertStockMovementParams{
-				ID: id, OutletID: outlet, ItemID: item, BatchID: nn(batch), Type: d.Type, QtyBase: st.Qty.Neg(), UnitCost: cost,
+				ID: id, OutletID: outlet, ItemID: item, BatchID: nnUUID(batch), Type: d.Type, QtyBase: st.Qty.Neg(), UnitCost: cost,
 				RefTable: d.RefTable, RefID: d.RefID, RefLineID: d.RefLineID, OccurredAt: d.OccurredAt, DeviceID: d.DeviceID, CreatedBy: d.CreatedBy,
 			}); err != nil {
 				return fmt.Errorf("pecah mutasi defisit: %w", err)
@@ -78,14 +77,14 @@ func settleDeficits(ctx context.Context, q *store.Queries, outlet, item, batch u
 		}
 	}
 	if total.IsPositive() {
-		return stock.AddRemaining(ctx, q, batch, total.Neg())
+		return AddRemaining(ctx, q, batch, total.Neg())
 	}
 	return nil
 }
 
-// apply menerapkan selisih HPP ke baris jual (cogs, cogs_provisional) dan sales.cogs_total. Urutan baris dan nota
+// Apply menerapkan selisih HPP ke baris jual (cogs, cogs_provisional) dan sales.cogs_total. Urutan baris dan nota
 // tetap (id naik) agar dua faktur yang menyentuh nota yang sama tidak saling mengunci.
-func (c cogsDeltas) apply(ctx context.Context, q *store.Queries) error {
+func (c CogsDeltas) Apply(ctx context.Context, q *store.Queries) error {
 	lineIDs := make([]uuid.UUID, 0, len(c))
 	for id := range c {
 		lineIDs = append(lineIDs, id)
@@ -99,7 +98,7 @@ func (c cogsDeltas) apply(ctx context.Context, q *store.Queries) error {
 			return fmt.Errorf("ambil baris jual %s: %w", id, err)
 		}
 		newCogs := money.Money(line.Cogs.Add(ld.delta))
-		still, err := q.LineHasDeficit(ctx, nn(id))
+		still, err := q.LineHasDeficit(ctx, nnUUID(id))
 		if err != nil {
 			return fmt.Errorf("cek defisit baris %s: %w", id, err)
 		}
@@ -123,3 +122,5 @@ func (c cogsDeltas) apply(ctx context.Context, q *store.Queries) error {
 	}
 	return nil
 }
+
+func nnUUID(id uuid.UUID) uuid.NullUUID { return uuid.NullUUID{UUID: id, Valid: true} }

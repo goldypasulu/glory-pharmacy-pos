@@ -13,6 +13,7 @@ import (
 	"glorypos/server/internal/apperr"
 	"glorypos/server/internal/auth"
 	"glorypos/server/internal/master"
+	"glorypos/server/internal/opnames"
 	"glorypos/server/internal/purchases"
 	"glorypos/server/internal/sales"
 	"glorypos/server/internal/stock"
@@ -33,6 +34,7 @@ type Deps struct {
 	Sales          *sales.Service     // nil = tanpa rute nota
 	Stock          *stock.Reader      // nil = tanpa rute stok
 	Purchases      *purchases.Service // nil = tanpa rute pembelian
+	Opnames        *opnames.Service   // nil = tanpa rute opname
 	RequestTimeout time.Duration      // 0 = 30 detik
 }
 
@@ -64,6 +66,9 @@ func NewRouter(d Deps) *chi.Mux {
 			}
 			if d.Purchases != nil {
 				mountPurchases(r, d.Purchases, d.Auth.Tokens())
+			}
+			if d.Opnames != nil {
+				mountOpnames(r, d.Opnames, d.Auth.Tokens())
 			}
 			if d.Sales != nil && d.Stock != nil {
 				mountSales(r, d.Sales, d.Stock, d.Auth.Tokens())

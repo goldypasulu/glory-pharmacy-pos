@@ -23,6 +23,7 @@ import (
 	"glorypos/server/internal/config"
 	"glorypos/server/internal/httpapi"
 	"glorypos/server/internal/master"
+	"glorypos/server/internal/opnames"
 	"glorypos/server/internal/purchases"
 	"glorypos/server/internal/sales"
 	"glorypos/server/internal/stock"
@@ -140,6 +141,7 @@ func runServer(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			Sales:     sales.NewService(pool, log, nil),
 			Stock:     stock.NewReader(pool),
 			Purchases: purchases.NewService(pool, log, nil),
+			Opnames:   opnames.NewService(pool, log, nil),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,

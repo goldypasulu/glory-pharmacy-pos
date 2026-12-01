@@ -131,7 +131,8 @@ menyediakannya (lihat `docs/PHASE_1_TASKS.md`); task 3.x = Fase 3.
 | GET | `/stock/card?outlet_id=&item_id=&from=&to=` | O,A,S,P | 1.5 | `from`/`to` wajib (maks 366 hari); `{opening_qty, closing_qty, entries[]}` dengan `balance_after` berjalan; `deficit: true` = mutasi keluar tanpa batch |
 | GET | `/stock/deficits?outlet_id=` | O,A,S,P | 1.5 | barang terjual saat stok sistem habis (HPP sementara = `last_cost`) |
 | GET | `/stock/expiry?outlet_id=&status=` | semua | 1.5 | batch berisi, terdekat kedaluwarsa dulu; `status` = `expired\|lt_1_month\|lt_3_months\|lt_6_months\|ok\|unknown` |
-| POST | `/opnames` | O,A,S,P | 1.7 | `{id, outlet_id, number, scope_note}` -> draft |
+| GET | `/opnames?outlet_id=&status=` | O,A,S,P | 1.7 | 100 terbaru, tanpa baris hitung |
+| POST | `/opnames` | O,A,S,P | 1.7 | `{id, outlet_id, scope_note}` -> draft; nomor dari server |
 | GET | `/opnames/{id}` | O,A,S,P | 1.7 | |
 | PUT | `/opnames/{id}/lines` | O,A,S,P,C | 1.7 | upsert baris hitung (id baris dari klien) |
 | POST | `/opnames/{id}/finalize` | O,A,S | 1.7 | buat mutasi opname, lunasi defisit bila ada; audit log |
@@ -301,3 +302,19 @@ Bentuk objek = kolom tabel di `db/schema.sql` tanpa kolom rahasia, ditambah rela
     yang sudah punya retur tidak bisa di-void (`batch_in_use`).
 - **Belum ada:** pembayaran hutang (Fase 3).
 
+## 10. Aturan stok opname (Task 1.7)
+
+- **Alur:** `POST /opnames` (draft, nomor `{OUTLET}-OP-{YYMM}-{urut}`; id sama isi sama = 200, isi beda = 409) -> `PUT /opnames/{id}/lines`
+  (upsert hasil hitung, boleh berkali-kali; kasir boleh menghitung) -> `POST /opnames/{id}/finalize` (O,A,S).
+- **Baris hitung:** `{id, item_id, batch_id?, counted_at?, physical_qty, expiry_date?, notes?}`. `counted_at` kosong = sekarang.
+  Server mengisi `system_qty` (stok barang, termasuk defisit, atau stok batch, sampai `counted_at`), `diff_qty = physical_qty - system_qty`,
+  dan perkiraan `unit_cost`/`diff_value` (biaya batch atau `last_cost`). Satu baris per barang atau per batch, tidak dicampur
+  (`duplicate`, `mixed_scope`; `400`). Hanya barang `kind = stock` (`not_countable`). Id baris milik opname lain = `409`.
+- **Finalisasi** menerapkan selisih (bukan "stok = hasil hitung"), jadi penjualan setelah `counted_at` tetap benar:
+  plus = batch baru (`opname_in`, biaya `items.last_cost`, `expiry_date` baris) lalu melunasi defisit barang itu; minus =
+  `opname_out` FIFO (atau dari batch yang disebut baris) pada biaya batchnya; nol = tanpa mutasi. `unit_cost` dan `diff_value`
+  baris menjadi nilai sebenarnya. `v_profit_monthly.stock_adjustment` = jumlah `diff_value` bulan finalisasi. Audit log `finalize_opname`.
+- **`422`:** `opname_already_finalized` (finalisasi ulang atau ubah baris setelah final), `opname_empty`, `opname_exceeds_stock`
+  (stok sudah berkurang sejak dihitung sehingga selisih minus tidak tertutup; opname tidak membuat defisit, hitung ulang barisnya;
+  seluruh finalisasi dibatalkan).
+- Opname draft tidak bisa dihapus dan baris tidak bisa dihapus (koreksi: hitung ulang barisnya). Tanggal kedaluwarsa baris plus opsional.

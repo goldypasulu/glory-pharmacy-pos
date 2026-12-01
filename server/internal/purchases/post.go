@@ -259,7 +259,7 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 		return api.Purchase{}, fmt.Errorf("simpan faktur: %w", err)
 	}
 
-	cogs := cogsDeltas{}
+	cogs := stock.CogsDeltas{}
 	for i, l := range d.lines {
 		lineID, batchID, movID := uuid.Nil, uuid.Nil, uuid.Nil
 		for _, dst := range []*uuid.UUID{&lineID, &batchID, &movID} {
@@ -290,7 +290,7 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 		}); err != nil {
 			return api.Purchase{}, fmt.Errorf("simpan mutasi masuk: %w", err)
 		}
-		if err := settleDeficits(ctx, q, req.OutletID, l.in.ItemID, batchID, l.unitCost, l.in.QtyBase.Decimal, req.OccurredAt, cogs); err != nil {
+		if err := stock.SettleDeficits(ctx, q, req.OutletID, l.in.ItemID, batchID, l.unitCost, l.in.QtyBase.Decimal, req.OccurredAt, cogs); err != nil {
 			return api.Purchase{}, err
 		}
 		// last_cost mengikuti pembelian terbaru menurut tanggal; faktur bertanggal lebih lama tidak menimpanya.
@@ -302,7 +302,7 @@ func (s *Service) postTx(ctx context.Context, q *store.Queries, actor auth.Princ
 			}
 		}
 	}
-	if err := cogs.apply(ctx, q); err != nil {
+	if err := cogs.Apply(ctx, q); err != nil {
 		return api.Purchase{}, err
 	}
 	s.log.InfoContext(ctx, "faktur pembelian diposting", "purchase_id", row.ID, "number", number, "lines", len(d.lines), "user_id", actor.UserID)
